@@ -155,6 +155,45 @@ public class EngineLoginConversationTest {
         assertTrue(threadCalls.isEmpty());
         handle("auth.cancel", obj()); assertEquals(home, engine.processHomeForTest());
     }
+    @Test public void accountAddWithNoActiveLoginStartsNormallyAndLeavesOtherProfilesUntouched() throws Exception {
+        File auth = new File(home, "auth.json");
+        dev.mobilecodex.app.core.Utf8Files.write(auth.toPath(), obj("tokens", obj("access_token", "other-test-secret")).toString());
+        String otherKey = profiles.saveCurrentSnapshot(obj("type", "chatgpt", "email", "other@example.test")).getString("key");
+        File otherAuth = new File(context.getFilesDir(), "account-profiles/profiles/" + otherKey + "/auth.json");
+        byte[] otherBytes = Files.readAllBytes(otherAuth.toPath());
+        profiles.removeActiveProfile();
+        Files.delete(auth.toPath());
+
+        create(false);
+        assertEquals("login-test", handle("auth.add", obj()).getString("loginId"));
+        assertEquals(home, engine.processHomeForTest());
+        assertFalse(profiles.hasPendingAddLogin());
+        handle("auth.cancel", obj());
+        assertEquals("login-test", handle("auth.add", obj()).getString("loginId"));
+        dev.mobilecodex.app.core.Utf8Files.write(auth.toPath(), obj("tokens", obj("access_token", "new-test-secret")).toString());
+        completed(true);
+        assertTrue(completions.get(0).getBoolean("success"));
+        assertNotEquals(otherKey, profiles.activeKey());
+        assertArrayEquals(otherBytes, Files.readAllBytes(otherAuth.toPath()));
+    }
+
+    @Test public void addingAnotherAccountCanBeCancelledAndRetriedWithoutChangingTheOriginal() throws Exception {
+        create(false);
+        assertEquals("login-test", handle("auth.add", obj()).getString("loginId"));
+        File first = engine.processHomeForTest();
+        assertNotEquals(home, first);
+        handle("auth.cancel", obj());
+        assertEquals("login-test", handle("auth.add", obj()).getString("loginId"));
+        File second = engine.processHomeForTest();
+        assertNotEquals(home, second);
+        assertNotEquals(first, second);
+        assertFalse(first.exists());
+        handle("auth.cancel", obj());
+        assertFalse(second.exists());
+        assertEquals(originalKey, profiles.activeKey());
+        assertArrayEquals(originalAuth, Files.readAllBytes(new File(home, "auth.json").toPath()));
+    }
+
     @Test public void accountAddRecoversMissingLiveAuthBeforeRequestingTheDeviceCode() throws Exception {
         assertMissingLiveLoginIsolated("auth.add");
     }

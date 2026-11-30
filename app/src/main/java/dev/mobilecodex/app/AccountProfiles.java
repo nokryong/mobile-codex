@@ -38,6 +38,11 @@ final class AccountProfiles {
 
     /** Only the presence of a saved login is needed for background startup. */
     boolean hasSavedLogin() { return liveAuth.isFile(); }
+    /** A first login needs no isolated home. Do not treat unreadable or invalid paths as absent. */
+    boolean hasNoActiveLogin() {
+        return Files.notExists(activeFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+            && Files.notExists(liveAuth.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
     boolean needsIsolatedRelogin() {
         String key = activeKey();
         return !key.isEmpty() && readMetadata(new File(profilesRoot, key)).optBoolean("needsLogin", false)
