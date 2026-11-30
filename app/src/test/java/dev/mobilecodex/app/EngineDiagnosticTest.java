@@ -156,6 +156,8 @@ public class EngineDiagnosticTest {
 
     @Test public void missingLoginFileIsDistinguishedFromANonFileAtTheSameBoundary() throws Exception {
         File auth = new File(engine.processHomeForTest(), "auth.json");
+        // An active profile with no recoverable snapshot is not a first login.
+        Utf8Files.write(new File(RuntimeEnvironment.getApplication().getFilesDir(), "account-profiles/active").toPath(), "missing-snapshot\n");
         assertFalse(auth.exists());
         assertThrows(ExecutionException.class, () -> handle("auth.add"));
         loginPreview(0, "login_home_prepare", "file_missing");

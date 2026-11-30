@@ -1228,7 +1228,9 @@ public final class Engine {
             // Re-login must not validate a revoked token before reaching device login.
             // Use the existing isolated transaction so cancellation preserves the profile.
             stage = "login_profile_check";
-            if (!add && accountProfiles.needsIsolatedRelogin()) add = true;
+            // Settings exposes Add account even when there is no current login to preserve.
+            if (add && accountProfiles.hasNoActiveLogin()) add = false;
+            else if (!add && accountProfiles.needsIsolatedRelogin()) add = true;
             preparing = true;
             pendingLogin = null;
             if (add) {
