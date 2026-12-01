@@ -108,10 +108,21 @@ final class AgentGroup {
         if (!message.optString("agent").isBlank() && !"complete".equals(message.optString("status"))) return false;
         return !message.optString("text").isBlank() || message.optJSONArray("attachments") != null;
     }
+    static JSONArray latestUserAttachments(JSONArray messages) {
+        for (int i = messages.length() - 1; i >= 0; i--) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message != null && "user".equals(message.optString("role"))) {
+                JSONArray files = message.optJSONArray("attachments");
+                return files == null ? new JSONArray() : files;
+            }
+        }
+        return new JSONArray();
+    }
+
     private static String line(JSONObject message) {
         String text = message.optString("text").trim();
         JSONArray files = message.optJSONArray("attachments");
-        if (files != null && files.length() > 0) text += (text.isEmpty() ? "" : "\n") + "(첨부 " + files.length() + "개 · Codex만 열람 가능)";
+        if (files != null && files.length() > 0) text += (text.isEmpty() ? "" : "\n") + "(첨부 " + files.length() + "개 · 본문에는 첨부 내용이 포함되지 않음)";
         return "[" + speaker(message) + "] " + text;
     }
     static int indexOf(JSONArray messages, String id) {

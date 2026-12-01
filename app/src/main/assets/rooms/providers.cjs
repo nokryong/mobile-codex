@@ -14,6 +14,29 @@ function lines(stream, receive, failure) {
   stream.on('data',chunk=>{pending+=chunk;if(Buffer.byteLength(pending)>limit){failure(new Error('CLI 출력 제한을 초과했습니다.'));return;}
     let at;while((at=pending.indexOf('\n'))>=0){const line=pending.slice(0,at);pending=pending.slice(at+1);if(line.trim())try{receive(JSON.parse(line));}catch(error){failure(new Error('CLI 구조화 응답을 읽지 못했습니다.'));}}});
 }
+const visionTypes=new Set(['image/png','image/jpeg','image/webp']);
+const imageTool={name:'read_attached_images',description:'View the images explicitly attached to the current user message. Returns image content, not filenames. Uses no external files.',
+  inputSchema:{type:'object',properties:{key:{type:'string',description:'Attachment key from the current message'}},required:['key'],additionalProperties:false}};
+function turnImages(images) {
+  if(images===undefined)return [];
+  if(!Array.isArray(images)||images.length>6)throw new Error('이미지 첨부 데이터가 올바르지 않습니다.');
+  let total=0;
+  for(const image of images) {
+    if(!visionTypes.has(image?.mime)||typeof image.data!=='string'||!image.data.length||image.data.length%4||
+       /[^0-9a-zA-Z+/=]/.test(image.data)||image.data.indexOf('=')>=0&&!/^[^=]+={1,2}$/.test(image.data))
+      throw new Error('이미지 첨부 형식이 올바르지 않습니다.');
+    total+=image.data.length;
+  }
+  if(total>1024*1024+24)throw new Error('이미지 첨부 용량이 너무 큽니다.');
+  return images;
+}
+function providerInput(provider,prompt,images,imageKey) {
+  if(provider==='claude')return {type:'user',message:{role:'user',content:images.length?
+    [{type:'text',text:prompt},...images.map(({mime,data})=>({type:'image',source:{type:'base64',media_type:mime,data}}))]:prompt}};
+  const content=images.length?prompt+'\n\nThe current user message includes '+images.length+
+    ' image attachment(s). Use the attachments server tool read_attached_images with key '+imageKey+' to view them before answering about their contents.':prompt;
+  return {event:'user',message:{content}};
+}
 function choice(member,cap) {
   if(!cap.models?.length)throw new Error('모델 목록을 불러오지 못했습니다. 계정에서 다시 조회해 주세요.');
   if(!member.model)throw new Error('참가자 설정에서 사용할 모델을 선택해 주세요.');
@@ -191,9 +214,10 @@ class CliProvider {
         if(!error)s.idleTimer=setTimeout(()=>this.end(s),300000).unref();error?reject(error):resolve(value);};
       const cancel=()=>this.end(s).then(()=>finish(new Error('발언이 중지되었습니다.')));
       const timer=setTimeout(()=>this.end(s).then(()=>finish(new Error('응답 시간이 10분을 초과했습니다.'))),600000);
-      s.turn={...input,resolve:value=>finish(null,value),reject:error=>finish(error)};
+      const imageKey=this.id==='agy'&&input.images?.length?randomBytes(16).toString('hex'):null;
+      s.turn={...input,imageKey,resolve:value=>finish(null,value),reject:error=>finish(error)};
       signal.addEventListener('abort',cancel,{once:true});
-      const data=this.id==='claude'?{type:'user',message:{role:'user',content:input.prompt}}:{event:'user',message:{content:input.prompt}};
+      const data=providerInput(this.id,input.prompt,input.images||[],imageKey);
       s.child.stdin.write(JSON.stringify(data)+'\n',error=>{if(error)finish(error);});
     });
   }
@@ -203,8 +227,20 @@ class CliProvider {
       try {
         if(req.method!=='POST'||req.headers.authorization!=='Bearer '+s.token)throw new Error('접근할 수 없습니다.');
         const p=JSON.parse(body),turn=s.turn;
+        let result;
+        // MCP clients can cache the catalog at session startup. Only the call, not
+        // discovery, requires the active turn and its unguessable image key.
+        if(p.attachmentServer===true) {
+          if(this.id!=='agy')throw new Error('지원하지 않는 첨부 도구입니다.');
+          if(p.action==='list')result={tools:[imageTool]};
+          else if(p.action==='call'&&p.name===imageTool.name&&turn&&!turn.signal.aborted&&
+            turn.imageKey&&p.arguments?.key===turn.imageKey&&Object.keys(p.arguments).length===1)
+            result={content:turn.images.map(({mime,data})=>({type:'image',mimeType:mime,data}))};
+          else throw new Error('현재 메시지에 열 수 있는 이미지가 없습니다.');
+          res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));return;
+        }
         if(!turn||turn.signal.aborted)throw new Error('발언이 종료되었습니다.');
-        const {room,member}=turn;let result;
+        const {room,member}=turn;
         if(p.action==='list')result=await this.host('tools',{roomId:room.id,runId:room.runId,mode:room.mode});
         else {
           if(room.mode==='chat')throw new Error('대화 전용 방에서는 도구를 사용할 수 없습니다.');
@@ -232,4 +268,4 @@ class CliProvider {
   async dispose(){this.disposed=true;await Promise.all([this.close(),this.setupStop(),terminate(this.probeChild)]);}
 }
 
-module.exports={CliProvider,choice,normalize,terminate,settleOnExit,lines};
+module.exports={CliProvider,choice,normalize,terminate,settleOnExit,lines,turnImages,providerInput};

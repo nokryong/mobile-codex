@@ -18,6 +18,7 @@ def relay(config, payload):
 def main():
     with open(sys.argv[1], encoding='utf-8') as handle:
         config = json.load(handle)['mcp']
+    attachment_server = sys.argv[2:] == ['attachments']
     for line in sys.stdin:
         if len(line) > 2 * 1024 * 1024:
             break
@@ -32,11 +33,12 @@ def main():
             elif method == 'ping':
                 result = {}
             elif method == 'tools/list':
-                result = relay(config, {'action': 'list'})
+                result = relay(config, {'action': 'list', 'attachmentServer': attachment_server})
             elif method == 'tools/call':
                 params = request.get('params', {})
-                value = relay(config, {'action': 'call', 'name': params.get('name'), 'arguments': params.get('arguments', {})})
-                result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}]}
+                value = relay(config, {'action': 'call', 'name': params.get('name'),
+                                       'arguments': params.get('arguments', {}), 'attachmentServer': attachment_server})
+                result = value if attachment_server else {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}]}
             else:
                 raise RuntimeError('Unsupported MCP method')
             response = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}

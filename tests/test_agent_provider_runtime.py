@@ -1,4 +1,5 @@
 import importlib.util
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,44 @@ spec.loader.exec_module(runtime)
 sys.path.insert(0, str(Path(runtime.__file__).parent))
 
 class RoomProviderRuntimeTests(unittest.TestCase):
+    def test_agy_attachment_mcp_does_not_add_project_tools_in_chat(self):
+        for provider, mode, expected in [('agy', 'chat', {'attachments'}),
+                                          ('agy', 'read', {'mobile', 'attachments'}),
+                                          ('claude', 'chat', set())]:
+            with tempfile.TemporaryDirectory() as root, patch.object(runtime, 'write_json') as write, \
+                    patch.object(Path, 'mkdir'), patch.object(Path, 'write_text'):
+                runtime.configure(provider, {'mode': mode}, {'HOME': root})
+                if provider == 'agy':
+                    configs = {str(call.args[0]): call.args[1] for call in write.call_args_list}
+                    config = configs['/workspace/.agents/mcp_config.json']
+                    permissions = configs[str(Path(root) / '.gemini/antigravity-cli/settings.json')]['permissions']
+                    self.assertIn('read_file(*)', permissions['deny'])
+                    self.assertIn('read_url(*)', permissions['deny'])
+                    self.assertEqual(permissions['allow'], ['mcp(attachments/read_attached_images)'] +
+                                     (['mcp(mobile/*)'] if mode != 'chat' else []))
+                    self.assertEqual(config['mcpServers']['attachments']['args'][-1], 'attachments')
+                else:
+                    config = write.call_args_list[0].args[1]
+                self.assertEqual(set(config['mcpServers']), expected)
+
+    def test_attachment_mcp_preserves_image_block_instead_of_encoding_it_as_text(self):
+        relay_spec = importlib.util.spec_from_file_location('room_mcp', Path(runtime.__file__).with_name('mobile-mcp.py'))
+        mcp = importlib.util.module_from_spec(relay_spec)
+        relay_spec.loader.exec_module(mcp)
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root) / 'run.json'
+            config.write_text('{"mcp": {}}', encoding='utf-8')
+            request = {'id': 1, 'method': 'tools/call',
+                       'params': {'name': 'read_attached_images', 'arguments': {'key': 'turn-key'}}}
+            selected = {'content': [{'type': 'image', 'mimeType': 'image/png', 'data': 'aW1n'}]}
+            output = StringIO()
+            with patch.object(sys, 'argv', ['mobile-mcp.py', str(config), 'attachments']), \
+                 patch.object(sys, 'stdin', StringIO(json.dumps(request) + '\n')), \
+                 patch.object(sys, 'stdout', output), patch.object(mcp, 'relay', return_value=selected) as relay:
+                mcp.main()
+            self.assertEqual(json.loads(output.getvalue())['result'], selected)
+            self.assertTrue(relay.call_args.args[1]['attachmentServer'])
+
     def test_native_auto_review_is_detected_from_this_clis_permission_choices(self):
         help_text = '--permission-mode <mode> choices: default, acceptEdits, auto, dontAsk\n  --model <model>'
         self.assertTrue(runtime.supports_auto_review('claude', help_text))
