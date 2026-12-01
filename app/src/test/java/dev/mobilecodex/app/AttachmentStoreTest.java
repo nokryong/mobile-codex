@@ -41,6 +41,19 @@ public class AttachmentStoreTest {
         assertEquals("localImage", input.getString("type")); assertEquals(file.getString("path"), input.getString("path"));
         assertArrayEquals(bytes, Files.readAllBytes(new File(input.getString("path")).toPath()));
     }
+    @Test public void invitedImagesContainOnlyDecodedImagesAndNoOriginalPath() throws Exception {
+        AttachmentStore store = store();
+        byte[] bytes = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR4nGMQMgn7D8MMyBwAdJkJo6/9UVsAAAAASUVORK5CYII=", android.util.Base64.DEFAULT);
+        JSONObject png = store.store(new ByteArrayInputStream(bytes), "design.png", "application/octet-stream");
+        JSONObject text = store.store(new ByteArrayInputStream(new byte[]{1}), "not-image.png", "image/png");
+        JSONArray input = store.roomImages(array(text, png, obj("id", "../private", "image", obj())));
+        assertEquals(1, input.length());
+        JSONObject image = input.getJSONObject(0);
+        assertEquals("image/png", image.getString("mime"));
+        assertArrayEquals(bytes, android.util.Base64.decode(image.getString("data"), android.util.Base64.DEFAULT));
+        assertFalse(image.has("path")); assertFalse(image.has("id"));
+        assertArrayEquals(bytes, Files.readAllBytes(new File(png.getString("path")).toPath()));
+    }
     @Test public void sameNameFilesRemainDistinctAndProviderNamesCannotEscapeStore() throws Exception {
         AttachmentStore store = store();
         JSONObject first = store.store(new ByteArrayInputStream(new byte[]{1}), "../metadata.json", null);

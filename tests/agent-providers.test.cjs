@@ -279,3 +279,39 @@ test('a process that exits on its own still closes when a child keeps its stdout
  await closed(child);
  if(posix){await new Promise(r=>setTimeout(r,100));assert.equal(alive(grandchild),false);}
 });
+
+test('Claude sends native image blocks while plain turns preserve their existing wire format',()=>{
+ const {providerInput,turnImages}=require('../app/src/main/assets/rooms/providers.cjs');
+ const images=turnImages([{mime:'image/png',data:'aW1n'}]);
+ assert.deepEqual(providerInput('claude','prompt',images),{type:'user',message:{role:'user',content:[
+  {type:'text',text:'prompt'},{type:'image',source:{type:'base64',media_type:'image/png',data:'aW1n'}}]}});
+ assert.equal(providerInput('claude','prompt',[]).message.content,'prompt');
+ assert.throws(()=>turnImages([{mime:'text/html',data:'aW1n'}]),/형식/);
+ assert.throws(()=>turnImages([{mime:'image/png',data:'a=bc'}]),/형식/);
+ assert.throws(()=>turnImages(Array(7).fill(images[0])),/데이터/);
+ assert.throws(()=>turnImages([{mime:'image/png',data:'A'.repeat(1024*1024+28)}]),/용량/);
+});
+
+test('AGY image relay is turn-scoped and cannot expose a project tool in chat mode',{timeout:10000},async t=>{
+ const provider=new CliProvider('agy',{root:'.',host:async()=>{throw new Error('No project access');},emit:()=>{}});
+ provider.launch=async()=>spawn(process.execPath,['-e','process.stdin.resume()'],{stdio:['pipe','pipe','pipe']});
+ t.after(()=>provider.close());
+ const controller=new AbortController();
+ const images=[{mime:'image/png',data:'aW1n'}];
+ const pending=provider.run({room:{id:'room',runId:'turn',mode:'chat'},member:{id:'agy',session:{id:''}},
+   prompt:'view the image',images,signal:controller.signal,event:()=>{}});
+ const rejected=assert.rejects(pending);
+ let s;
+ while(!(s=provider.sessions.get('room-agy'))?.turn)await new Promise(r=>setTimeout(r,5));
+ const port=s.server.address().port,token=s.token;
+ const {providerInput}=require('../app/src/main/assets/rooms/providers.cjs');
+ const call=(key,other={})=>httpCall(port,token,{action:'call',attachmentServer:true,name:'read_attached_images',arguments:{key,...other}});
+ assert.match(providerInput('agy','prompt',images,s.turn.imageKey).message.content,new RegExp(s.turn.imageKey));
+ assert.equal((await httpCall(port,token,{action:'list',attachmentServer:true})).body.tools[0].name,'read_attached_images');
+ assert.deepEqual(await call(s.turn.imageKey),{code:200,body:{content:[{type:'image',mimeType:'image/png',data:'aW1n'}]}});
+ assert.equal((await call('stale-key')).code,403);
+ assert.equal((await call(s.turn.imageKey,{path:'private'})).code,403);
+ assert.equal((await httpCall(port,token,{action:'call',name:'mobile_read',arguments:{path:'private'}})).code,403);
+ controller.abort();await rejected;
+ await assert.rejects(call('stale-key'));
+});

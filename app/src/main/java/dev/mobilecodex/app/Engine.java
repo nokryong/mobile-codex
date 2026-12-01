@@ -181,6 +181,7 @@ public final class Engine {
         JSONArray context;
         int codexFrom = -1; boolean cancelled, codexRunning, initialDispatch = true;
         String current = "", model = "", effort = "", codexCursor = "", writer = "";
+        JSONArray invitedImages;
         GroupRun(String local) { this.local = local; }
     }
     private record AgentConsent(GroupRun group, AgentTurn turn, JSONObject params, Reply reply) {}
@@ -2903,10 +2904,12 @@ public final class Engine {
             roomLeases.put(turn.runId, obj("runId", turn.runId, "roomId", run.local, "projectKey", projectKey, "mode", mode,
                 "approvalMode", member.optString("approvalMode", "ask")));
             context.startForegroundService(new Intent(context, EngineService.class));
+            if (run.invitedImages == null)
+                run.invitedImages = attachments.roomImages(AgentGroup.latestUserAttachments(run.context));
             agentRequest("agents.run", obj("runId", turn.runId, "sessionId", run.local, "memberId", id, "provider", member.optString("provider"),
                 "model", member.optString("model"), "effort", member.optString("effort"), "mode", mode, "projectKey", projectKey,
                 "approvalMode", member.optString("approvalMode", "ask"), "nativeSession", member.optString("nativeSession"),
-                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)), (result, error) -> {
+                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled), "images", run.invitedImages), (result, error) -> {
                     if (error != null) io.execute(() -> agentRunEvent(obj("runId", turn.runId, "kind", "error", "message", unwrap(error).getMessage())));
                 });
         } catch (Exception e) {

@@ -225,6 +225,7 @@ def configure(provider, config, env):
     mcp = {'mcpServers': {} if config.get('mode') == 'chat' else {'mobile': server}}
     write_json(Path('/workspace/mcp.json'), mcp)
     if provider == 'agy':
+        mcp['mcpServers']['attachments'] = {**server, 'args': [*server['args'], 'attachments']}
         # This HOME belongs only to this integration; never rewrite a user's
         # pre-existing Termux/desktop settings or credentials.
         home = Path(env['HOME'])
@@ -233,7 +234,8 @@ def configure(provider, config, env):
         settings.update({
             'toolPermission': 'request-review', 'artifactReviewPolicy': 'asks-for-review',
             'permissions': {'deny': ['command(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)'],
-                            'allow': [] if config.get('mode') == 'chat' else ['mcp(mobile/*)']}})
+                            'allow': ['mcp(attachments/read_attached_images)'] +
+                                     ([] if config.get('mode') == 'chat' else ['mcp(mobile/*)'])}})
         write_json(settings_path, settings)
         write_json(Path('/workspace/.agents/mcp_config.json'), mcp)
         agent = Path('/workspace/.agents/agents/mobile-room.md')

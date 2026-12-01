@@ -49,6 +49,15 @@ public class AgentGroupTest {
         assertFalse(next.contains("첫 질문")); assertTrue(next.contains("[사용자] 둘째 질문"));
         assertTrue(next.contains("@claude (Claude)입니다"));
     }
+    @Test public void imageScopeFollowsLatestUserMessageIncludingAfterAssistantReplies() throws Exception {
+        JSONArray files = array(obj("id", "image", "path", "/private/original", "image", obj()));
+        JSONArray messages = array(message("1", "user", null, "Image").put("attachments", files),
+            message("2", "assistant", "claude", "Reply"));
+        assertSame(files, AgentGroup.latestUserAttachments(messages));
+        assertFalse(AgentGroup.transcript(messages, 0, messages.length(), Set.of(), 1000).contains("/private/original"));
+        messages.put(message("3", "user", null, "No attachment"));
+        assertEquals(0, AgentGroup.latestUserAttachments(messages).length());
+    }
     @Test public void unfinishedAgentAnswersAreNotShared() throws Exception {
         JSONArray messages = new JSONArray().put(message("1", "assistant", "gemini", "부분 답").put("status", "error"))
             .put(message("2", "user", null, "질문"));

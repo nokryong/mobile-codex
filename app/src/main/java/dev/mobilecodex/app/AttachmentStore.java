@@ -113,6 +113,67 @@ class AttachmentStore {
         File canonical = file.getCanonicalFile(), root = directory.getCanonicalFile();
         return canonical.isFile() && canonical.getPath().startsWith(root.getPath() + File.separator);
     }
+    // Bound the base64 frame below the room runner's 2 MiB JSONL limit. Large
+    // originals stay untouched; only the attached turn receives scaled copies.
+    private static final int ROOM_IMAGE_LIMIT = 768 * 1024;
+    private static final int ROOM_IMAGE_COUNT = 6;
+    private static final java.util.Set<String> VISION_TYPES =
+        java.util.Set.of("image/png", "image/jpeg", "image/webp");
+    JSONArray roomImages(JSONArray files) throws Exception {
+        JSONArray result = new JSONArray();
+        int remaining = ROOM_IMAGE_LIMIT;
+        for (int i = 0; i < files.length() && result.length() < ROOM_IMAGE_COUNT && remaining >= 1024; i++) {
+            JSONObject item = files.optJSONObject(i);
+            if (item == null || item.optJSONObject("image") == null) continue;
+            try {
+                JSONObject file = get(item.getString("id"));
+                JSONObject image = file.optJSONObject("image");
+                if (image == null) continue;
+                String mime = image.optString("mime");
+                File original = new File(file.getString("path"));
+                byte[] bytes = null;
+                int budget = Math.min(remaining, 384 * 1024);
+                if (VISION_TYPES.contains(mime) && original.length() <= budget
+                        && Math.max(image.optInt("width"), image.optInt("height")) <= 2048) {
+                    try (InputStream in = new FileInputStream(original)) {
+                        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = in.read(buffer)) != -1 && raw.size() + count <= budget)
+                            raw.write(buffer, 0, count);
+                        if (count == -1) bytes = raw.toByteArray();
+                    }
+                } else {
+                    bytes = roomPreview(original, image, budget);
+                    mime = "image/jpeg";
+                }
+                if (bytes == null || bytes.length == 0) continue;
+                result.put(obj("mime", mime, "data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)));
+                remaining -= bytes.length;
+            } catch (IOException ignored) {
+                // A missing or unreadable image must not discard the user's text.
+            }
+        }
+        return result;
+    }
+
+    private static byte[] roomPreview(File original, JSONObject image, int budget) {
+        int longest = Math.max(image.optInt("width"), image.optInt("height"));
+        if (longest <= 0) return null;
+        android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+        options.inSampleSize = 1;
+        while (longest / options.inSampleSize > 1536) options.inSampleSize *= 2;
+        android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeFile(original.getAbsolutePath(), options);
+        if (bitmap == null) return null;
+        try {
+            for (int quality : new int[]{88, 70, 50}) {
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                if (bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, output) && output.size() <= budget)
+                    return output.toByteArray();
+            }
+            return null;
+        } finally { bitmap.recycle(); }
+    }
     JSONArray inputs(JSONArray ids) throws Exception {
         JSONArray input = new JSONArray();
         if (ids == null) return input;

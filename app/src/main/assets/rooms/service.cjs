@@ -1,7 +1,7 @@
 'use strict';
 // Runs invited Claude/Antigravity turns for the Engine. The Engine owns the
 // conversation, its order and its history; this process only drives the CLIs.
-const {CliProvider,lines}=require('./providers.cjs');
+const {CliProvider,lines,turnImages}=require('./providers.cjs');
 const pending=new Map();let seq=0,closed=false;
 const write=value=>{if(!closed)process.stdout.write(JSON.stringify(value)+'\n');};
 const emit=(method,params)=>write({method,params});
@@ -21,6 +21,7 @@ function start(p) {
   const runId=String(p.runId||'');if(!/^[A-Za-z0-9-]{1,64}$/.test(runId)||runs.has(runId))throw new Error('에이전트 실행 ID가 올바르지 않습니다.');
   if(!/^[A-Za-z0-9_-]{1,80}$/.test(String(p.sessionId||'')))throw new Error('대화 ID가 올바르지 않습니다.');
   const prompt=String(p.prompt||'');if(!prompt||prompt.length>200000)throw new Error('에이전트에게 보낼 문맥이 비어 있거나 너무 깁니다.');
+  const images=turnImages(p.images);
   // The CLI provider calls this pair a room and a member; here the room is one chat.
   const room={id:p.sessionId,runId,mode:p.mode||'chat',projectKey:p.projectKey||''};
   const member={id:p.memberId,model:String(p.model||''),effort:String(p.effort||''),approvalMode:p.approvalMode||'ask',session:{id:String(p.nativeSession||'')}};
@@ -30,7 +31,7 @@ function start(p) {
   (async()=>{
     await provider.validate(member);
     if(signal.aborted)throw new Error('발언이 중지되었습니다.');
-    const result=await provider.run({room,member,prompt,signal,
+    const result=await provider.run({room,member,prompt,images,signal,
       approve:async(title,detail)=>{if(signal.aborted)return false;const r=await host('approve',{runId,sessionId:room.id,memberId:member.id,title,detail});return r.allow===true;},
       event:e=>{if(signal.aborted)return;
         if(e.kind==='session')send('session',{id:e.id});
