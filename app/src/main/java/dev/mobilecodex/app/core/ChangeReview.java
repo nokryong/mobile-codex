@@ -55,7 +55,7 @@ public final class ChangeReview {
     private static final int MAX_PATCH=1024*1024,MAX_HUNKS=80;
     private File hunkRoot(File root)throws Exception{
         File canonical=root.getCanonicalFile();
-        String top=new String(git(canonical,"-c","core.fsmonitor=false","rev-parse","--show-toplevel"),StandardCharsets.UTF_8).strip();
+        String top=new String(git(canonical,"-c","core.fsmonitor=false","rev-parse","--show-toplevel"),StandardCharsets.UTF_8).replaceFirst("\\r?\\n$","");
         if(!canonical.equals(new File(top).getCanonicalFile()))
             throw new IOException(t("Git 저장소의 최상위 폴더를 선택해 주세요."));
         return canonical;
@@ -77,6 +77,10 @@ public final class ChangeReview {
         root=hunkRoot(root);Path target=safe(root,path);
         String revision=head(root);if(revision.isBlank())throw new IOException(t("첫 커밋이 있는 Git 프로젝트에서 변경 구간을 사용할 수 있습니다."));
         byte[] raw=hunkDiff(root,path,kind);
+        // One current native preview set: bound cached patch memory and
+        // invalidate tokens whenever the user requests a different diff.
+        hunkPreviews.clear();
+        String digest=hash(raw);
         JSONArray rows=new JSONArray();
         if(raw.length==0)return obj("path",path,"kind",kind,"hunks",rows);
         String diff=strictText(raw);String[] lines=diff.split("\n",-1);
@@ -106,10 +110,9 @@ public final class ChangeReview {
         byte[] working=kind.equals("unstaged")?read(target):null;
         for(String body:bodies){
             String token=UUID.randomUUID().toString();
-            while(hunkPreviews.size()>=MAX_HUNKS*2)hunkPreviews.remove(hunkPreviews.keySet().iterator().next());
-            hunkPreviews.put(token,new HunkPreview(root,path,kind,revision,hash(raw),prefix+body,body,System.currentTimeMillis()));
+            hunkPreviews.put(token,new HunkPreview(root,path,kind,revision,digest,prefix+body,body,System.currentTimeMillis()));
             boolean canRevert=false;
-            if(working!=null)try{reverseTextHunk(working,body);canRevert=true;}catch(Exception ignored){}
+            if(working!=null&&working.length<=MAX_PATCH)try{reverseTextHunk(working,body);canRevert=true;}catch(Exception ignored){}
             rows.put(obj("token",token,"text",body,"canRevert",canRevert));
         }
         return obj("path",path,"kind",kind,"hunks",rows);
@@ -153,7 +156,9 @@ public final class ChangeReview {
         if(!h.head.equals(head(root))||!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))
             throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
         if(action.equals("revert")&&h.kind.equals("unstaged")){
-            byte[] expected=read(safe(root,h.path)),replacement=reverseTextHunk(expected,h.body);
+            byte[] expected=read(safe(root,h.path));
+            if(expected==null||expected.length>MAX_PATCH)throw new IOException(t("변경 구간이 너무 큽니다. 터미널에서 검토해 주세요."));
+            byte[] replacement=reverseTextHunk(expected,h.body);
             JSONObject preview=remember(root,h.path,expected,replacement,h.head,t("선택한 변경 구간 되돌리기"));
             if(!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
             JSONObject result=restore(root,preview.getString("token"));

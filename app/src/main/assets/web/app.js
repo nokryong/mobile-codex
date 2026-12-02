@@ -1158,7 +1158,7 @@
       el.classList.toggle('agent-message', !!m.agent);
       const agentPack = agentCharacter(m.agent || 'codex');
       const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
-      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
+      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope()]);
       if (el.dataset.signature !== signature) {
         el.dataset.signature = signature;
         if (m.role === 'user') {
@@ -1911,7 +1911,7 @@
       updateHunkControls();
     }catch(error){if(generation===hunkGeneration&&scope===reviewScope())$('hunk-status').textContent=error.message;}
   }
-  const reviewScope = () => (state.workspace?.key || '') + '\0' + (state.threadId || '');
+  const reviewScope = () => fileWorkspaceScope() + '\0' + (state.threadId || '');
   const reviewArgs = extra => ({workspaceKey:state.workspace?.key || '', ...extra});
   function commentOnDiffLine(selection,line,scope){
     const number=line.kind==='+'?line.newLine:line.oldLine;

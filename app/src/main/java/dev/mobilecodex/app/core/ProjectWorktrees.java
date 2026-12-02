@@ -14,7 +14,7 @@ public final class ProjectWorktrees {
         List<String> command=new ArrayList<>(List.of("-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","submodule.recurse=false"));
         command.addAll(Arrays.asList(args));return runner.run(root,command);
     }
-    private static String value(byte[] bytes){return new String(bytes,StandardCharsets.UTF_8).strip();}
+    private static String value(byte[] bytes){return new String(bytes,StandardCharsets.UTF_8).replaceFirst("\\r?\\n$","");}
     public static JSONObject create(File root,File target,ChangeReview.Runner runner)throws Exception{
         root=root.getCanonicalFile();target=target.getCanonicalFile();
         Path source=root.toPath(),dest=target.toPath();

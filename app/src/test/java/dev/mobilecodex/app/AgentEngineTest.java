@@ -300,6 +300,41 @@ public class AgentEngineTest {
         }
     }
 
+
+    @Test public void forkCopiesOnlySelectedHistoryAndUsesFreshCodexSession()throws Exception{
+        field("account",obj("type","chatgpt"));codex();
+        call("chat.send",obj("text","first original question","model","gpt-test"));
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","fork-point","text","first original answer")));
+        completeCodex("completed");
+        call("chat.send",obj("text","later original question","model","gpt-test"));
+        completeCodex("completed");
+        JSONObject original=call("state",obj());String source=original.getString("threadId");int before=calls.size();
+        fails(()->call("chat.fork",obj("id",source,"untilMessageId","missing","expectedThreadId",source,"workspaceKey","")));
+        call("chat.fork",obj("id",source,"untilMessageId","fork-point","expectedThreadId",source,"workspaceKey",""));
+        JSONObject fork=call("state",obj());String branch=fork.getString("threadId");
+        assertNotEquals(source,branch);assertEquals(2,fork.getJSONArray("messages").length());
+        assertEquals(before,calls.size());
+        assertEquals(0,fork.getJSONArray("queuedMessages").length());
+        assertEquals(0,fork.getJSONArray("invocations").length());
+        engine.setTestTransport((method,params)->{
+            calls.add(obj("method",method,"params",new JSONObject(params.toString())));
+            return switch(method){
+                case "thread/start"->obj("thread",obj("id","remote-fork"));
+                case "thread/resume"->obj();
+                case "turn/start"->obj("turn",obj("id","fork-turn"));
+                default->throw new AssertionError(method);
+            };
+        });
+        call("chat.send",obj("text","new fork question","model","gpt-test"));
+        JSONObject turn=turns().get(turns().size()-1);
+        assertEquals("remote-fork",turn.getString("threadId"));
+        String input=turn.getJSONArray("input").toString();
+        assertTrue(input.contains("first original answer"));assertTrue(input.contains("new fork question"));
+        assertFalse(input.contains("later original question"));
+        notify("turn/completed",obj("threadId","remote-fork","turn",obj("id","fork-turn","status","completed")));
+        call("chat.resume",obj("id",source));assertEquals(3,call("state",obj()).getJSONArray("messages").length());
+    }
+
     @Test public void steeringStopsOtherParticipantsAndPendingFollowUps()throws Exception{
         beginGroup("질문");
         agentEvent("gemini","final",obj("text","참고할 의견 @codex 이어서 검토","sessionId","g"));

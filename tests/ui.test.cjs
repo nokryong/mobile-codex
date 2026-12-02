@@ -1879,3 +1879,28 @@ test('queue view blocks uncertain delivery and can explicitly resume a paused qu
  d.getElementById('chat-queue-run').click();await tick();
  assert.equal(calls.filter(c=>c.action==='chat.queue.run').at(-1).args.expectedThreadId,'t');
 });
+
+test('safe Markdown local links resolve inside the current chat and select source lines',async()=>{
+ const {w,snapshot,calls}=setup({'files.resolveLink':m=>({path:m.args.path,directory:false}),'files.read':()=>({path:'src/main.js',content:'first\nsecond\nthird',sha256:'a'})});await tick();
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'p',available:true},messages:[{id:'link-local',role:'assistant',text:'[source](src/main.js#L2) [escape](../secret.txt) [scheme](file://host/a.txt)'}]});
+ const d=w.document;assert.equal(d.querySelectorAll('.local-file-link').length,1);
+ d.querySelector('.local-file-link').click();await tick();await tick();
+ const req=calls.find(c=>c.action==='files.resolveLink');
+ assert.equal(req.args.path,'src/main.js');assert.equal(req.args.expectedThreadId,'t');assert.equal(req.args.workspaceKey,'p');
+ assert.equal(d.getElementById('editor').selectionStart,6);assert.equal(d.getElementById('editor').selectionEnd,12);
+ assert.equal(calls.some(c=>c.action==='ui.openLink'),false);
+});
+test('message fork requests the exact source conversation and message',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'fork-at',role:'assistant',text:'answer'}]});
+ const fork=d.querySelector('.message-fork');assert.ok(fork);fork.click();await tick();
+ const request=calls.find(c=>c.action==='chat.fork');assert.equal(request.args.id,'t');assert.equal(request.args.untilMessageId,'fork-at');
+});
+test('native hunk controls use opaque tokens and distinguish stage from revert',async()=>{
+ const {w,snapshot,calls}=setup({'changes.list':()=>({entries:[{path:'a.txt',status:' M'}]}),'changes.preview':()=>({path:'a.txt',token:'whole',before:'old\n',after:'new\n',canRestore:true}),'changes.hunks':()=>({hunks:[{token:'hunk-token',text:'@@ -1 +1 @@\n-old\n+new\n',canRevert:true}]})});await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'p',available:true}});
+ d.getElementById('show-changes').click();await tick();d.querySelector('#changes-list button').click();await tick();
+ d.getElementById('hunk-unstaged').click();await tick();
+ assert.ok(d.querySelector('[data-hunk-action="revert"]'));d.querySelector('[data-hunk-action="stage"]').click();await tick();
+ const request=calls.find(c=>c.action==='changes.hunk.apply');assert.equal(request.args.token,'hunk-token');assert.equal(request.args.action,'stage');assert.equal(request.args.workspaceKey,'p');assert.equal(request.args.patch,undefined);
+});
