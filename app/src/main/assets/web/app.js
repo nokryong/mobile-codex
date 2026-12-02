@@ -1200,12 +1200,15 @@
       previous = el;
       el.classList.toggle('pro-consultation-message', m.kind === 'proConsultation');
       el.classList.toggle('agent-message', !!m.agent);
+      el.classList.toggle('quota-handoff-message',m.kind==='quotaDelegation');
       const agentPack = agentCharacter(m.agent || 'codex');
       const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
       const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope(),state.widgetsEnabled]);
       if (el.dataset.signature !== signature) {
         el.dataset.signature = signature;
-        if (m.role === 'user') {
+        if(m.kind==='quotaDelegation'){
+          el.replaceChildren(node('strong',t('자동 위임')),node('p',m.text||''));
+        }else if (m.role === 'user') {
           const text = m.text || '';
           const body = node('div', text, 'user-message-text');
           el.replaceChildren(body);
@@ -1241,7 +1244,7 @@
           }
         }
       }
-      const canFork=!!state.threadId&&!!m.id&&!streaming&&m.imageStatus!=='generating'&&!['streaming','sending','pending','uncertain'].includes(m.status);
+      const canFork=m.kind!=='quotaDelegation'&&!!state.threadId&&!!m.id&&!streaming&&m.imageStatus!=='generating'&&!['streaming','sending','pending','uncertain'].includes(m.status);
       let fork=el.querySelector('.message-fork');
       if(canFork&&!fork){
         const thread=state.threadId,scope=queueScope();
@@ -2249,7 +2252,17 @@
       if(!rows.childElementCount)rows.append(node('p',t('등록된 로컬 모델이 없습니다.'),'muted'));
     }
     $('widget-enabled').checked=state.widgetsEnabled!==false;
+    const delegation=state.quotaDelegation||{enabled:false,threshold:10};
+    const signature=JSON.stringify(delegation);
+    if($('quota-delegation-enabled').dataset.saved!==signature){
+      $('quota-delegation-enabled').dataset.saved=signature;
+      $('quota-delegation-enabled').checked=delegation.enabled===true;
+      $('quota-delegation-threshold').value=String(delegation.threshold||10);
+    }
     const busy=projectWorkBusy();
+    $('quota-delegation-enabled').disabled=busy;
+    $('quota-delegation-threshold').disabled=busy;
+    $('quota-delegation-save').disabled=busy;
     panel.querySelectorAll('[data-provider-save]').forEach(b=>b.disabled=busy);
     $('widget-enabled').disabled=busy;
   }
@@ -2828,6 +2841,13 @@
   on('local-model-add',async()=>{
     await call('settings.local.add',{baseUrl:$('local-model-url').value,model:$('local-model-id').value,label:$('local-model-label').value});
     $('local-model-id').value='';$('local-model-label').value='';$('local-model-status').textContent=t('로컬 모델을 등록했습니다.');
+  });
+  on('quota-delegation-save',async()=>{
+    const enabled=$('quota-delegation-enabled').checked,threshold=Number($('quota-delegation-threshold').value);
+    if(!Number.isInteger(threshold)||threshold<1||threshold>50)throw new Error(t('자동 위임 기준은 1~50% 사이여야 합니다.'));
+    await call('settings.delegation.save',{enabled,threshold});
+    toast(t('자동 위임 설정을 저장했습니다.'));
+    if(enabled){agentUi?.refreshProviders(true);if(state.ready)call('rpc',{method:'account/rateLimits/read',params:{}}).catch(()=>{});}
   });
   on('widget-enabled',async()=>{const enabled=$('widget-enabled').checked;try{await call('settings.widgets.set',{enabled});}catch(error){$('widget-enabled').checked=state.widgetsEnabled!==false;throw error;}},'change');
   $('settings-dialog').addEventListener('cancel', event => { event.preventDefault(); dismiss('settings-dialog'); });

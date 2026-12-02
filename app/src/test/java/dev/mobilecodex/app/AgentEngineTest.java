@@ -598,4 +598,64 @@ public class AgentEngineTest {
         JSONObject result=call("chat.agents.set",obj("agents",array(obj("id","claude","approvalMode","auto-review"))));
         assertEquals("auto-review",result.getJSONArray("agents").getJSONObject(0).getString("approvalMode"));
     }
+    private JSONObject quotaProvider(String id,String model,double remaining)throws Exception{
+        return obj("id",id,"state","ready","auth","signed_in","usageUpdatedAt",System.currentTimeMillis(),
+            "models",array(obj("id",model)),"usage",array(obj("label","All models","limit","session","remainingPercent",remaining)));
+    }
+    private void setupQuotaGroup(double claude,double gemini)throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("settings.delegation.save",obj("enabled",true,"threshold",10));
+        field("agentProviders",array(quotaProvider("claude","opus",claude),quotaProvider("agy","g",gemini)));
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
+    }
+    @Test public void quotaLowDelegatesBeforeLaunchingAndNeverChains()throws Exception{
+        setupQuotaGroup(5,80);
+        call("chat.send",obj("text","@claude check this","model","gpt-test"));
+        assertEquals(1,launches().size());assertEquals("gemini",launches().get(0).getString("memberId"));
+        assertTrue(launch("gemini").getString("prompt").contains("[자동 위임]"));
+        assertEquals(0,turns().size());
+        agentEvent("gemini","final",obj("text","@codex continue","sessionId","g"));
+        assertEquals(1,launches().size());assertEquals(0,turns().size());
+        JSONArray messages=call("state",obj()).getJSONArray("messages");
+        boolean recorded=false;for(int i=0;i<messages.length();i++)if("quotaDelegation".equals(messages.getJSONObject(i).optString("kind")))recorded=true;
+        assertTrue(recorded);
+    }
+    @Test public void quotaExhaustionOnlyHandsOffAfterConfirmedTermination()throws Exception{
+        setupQuotaGroup(60,80);
+        call("chat.send",obj("text","@claude review this","model","gpt-test"));
+        assertEquals(1,launches().size());
+        agentEvent("claude","error",obj("message","HTTP 429 usage limit","terminationConfirmed",true));
+        assertEquals(2,launches().size());assertEquals("gemini",launches().get(1).getString("memberId"));
+        agentEvent("gemini","error",obj("message","usage limit","terminationConfirmed",true));
+        assertEquals(2,launches().size());assertEquals(0,turns().size());
+    }
+    @Test public void uncertainExitDoesNotReplayEvenOnQuotaError()throws Exception{
+        setupQuotaGroup(60,80);
+        call("chat.send",obj("text","@claude review this","model","gpt-test"));
+        agentEvent("claude","error",obj("message","HTTP 429","terminationConfirmed",false));
+        assertEquals(1,launches().size());assertEquals(0,turns().size());
+    }
+    @Test public void runningCodexWaitsForMatchingInterruptedTurnBeforeHandingOff()throws Exception{
+        setupQuotaGroup(80,70);
+        call("chat.send",obj("text","@codex investigate","model","gpt-test"));
+        assertEquals(1,turns().size());assertEquals(0,launches().size());
+        notify("account/rateLimits/updated",obj("rateLimits",obj("primary",obj("usedPercent",95))));
+        assertTrue(calls.stream().anyMatch(c->"turn/interrupt".equals(c.optString("method"))));
+        assertEquals(0,launches().size());
+        completeCodex("interrupted");
+        assertEquals(1,launches().size());assertEquals("claude",launches().get(0).getString("memberId"));
+    }
+    @Test public void quotaHandoffIsOffByDefaultAndDisabledForBroadcastRecipients()throws Exception{
+        setupQuotaGroup(4,85);
+        call("chat.send",obj("text","@claude @gemini both answer","model","gpt-test"));
+        assertEquals(2,launches().size());
+        assertEquals("claude",launches().get(0).getString("memberId"));
+        assertEquals("gemini",launches().get(1).getString("memberId"));
+        agentEvent("claude","final",obj("text","a","sessionId","c"));
+        agentEvent("gemini","final",obj("text","b","sessionId","g"));
+        call("settings.delegation.save",obj("enabled",false,"threshold",10));
+        call("chat.send",obj("text","@claude explicit","model","gpt-test"));
+        assertEquals("claude",launches().get(2).getString("memberId"));
+    }
+
 }

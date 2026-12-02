@@ -154,3 +154,7 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .mobile-widget-check { display:flex; gap:8px; align-items:flex-start; min-height:32px; }
 .mobile-widget-check input { flex:none; accent-color:var(--solid); }
 .mobile-widget-detail { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.quota-delegation-settings { display:grid; gap:8px; margin-top:12px; }
+.quota-handoff-message { align-self:center; border:1px solid var(--divider); border-radius:10px; padding:8px 12px; font-size:var(--fs-sm); }
+.quota-handoff-message p { margin:4px 0 0; overflow-wrap:anywhere; }
