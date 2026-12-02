@@ -733,15 +733,23 @@
     } finally { updateRequestPending = false; drawUpdates(updateState); }
   }
   function inline(target,text) {
-    const pattern = /(`+)([^`\n]+?)\1|\*\*([^*\n]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|~~([^~\n]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<![\w_])_([^_\n]+)_(?![\w_])/g;
+    const pattern = /(`+)([^`\n]+?)\1|\*\*([^*\n]+)\*\*|\[([^\]\r\n]+)\]\((<[^>\r\n]+>|[^)\r\n]+)\)|~~([^~\n]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<![\w_])_([^_\n]+)_(?![\w_])/g;
     let position=0;
     for(const m of text.matchAll(pattern)){
       target.append(document.createTextNode(text.slice(position,m.index)));
       if(m[2]!=null)target.append(node('code',m[2]));
       else if(m[3]!=null)target.append(node('strong',m[3]));
       else if(m[4]!=null&&m[5]!=null){
-        const link=button(m[4],()=>call('ui.openLink',{url:m[5]}),'inline-link');
-        link.title=m[5];target.append(link);
+        const dest=m[5].trim();
+        const local=C.localFileReference(dest);
+        if(/^https?:\/\/[^\s]+$/i.test(dest)){
+          const link=button(m[4],()=>call('ui.openLink',{url:dest}),'inline-link');
+          link.title=dest;target.append(link);
+        } else if(local){
+          const scope=fileContext(),thread=state.threadId||'';
+          const link=button(m[4],()=>openLocalLink(local,scope,thread),'inline-link local-file-link');
+          link.title=local.path+(local.line?':'+local.line:'');target.append(link);
+        }else target.append(document.createTextNode(m[0]));
       }else if(m[6]!=null)target.append(node('s',m[6]));
       else target.append(node('em',m[7]??m[8]));
       position=m.index+m[0].length;
@@ -1189,6 +1197,15 @@
           }
         }
       }
+      const canFork=!!state.threadId&&!!m.id&&!streaming&&m.imageStatus!=='generating'&&!['streaming','sending','pending','uncertain'].includes(m.status);
+      let fork=el.querySelector('.message-fork');
+      if(canFork&&!fork){
+        const thread=state.threadId,scope=queueScope();
+        fork=button(t('여기서 분기'),()=>forkChat(thread,m.id,scope),'message-fork secondary-button');
+        let actions=el.querySelector('.message-actions');if(!actions){actions=node('div',null,'message-actions');el.append(actions);}
+        actions.append(fork);
+      }else if(!canFork&&fork){fork.remove();fork=null;}
+      if(fork)fork.disabled=projectWorkBusy();
     });
     for (const [id, el] of elements) if (!keep.has(id)) el.remove();
     if (following) scrollLatest();
@@ -1456,6 +1473,21 @@
       }
     })), project.key);
   }
+  function createWorktree(source) {
+    if(projectWorkBusy()||state.permissions==='read-only')return;
+    const scope=queueScope();
+    const others=(state.projects||[]).filter(p=>p.key!==source.key&&p.available!==false&&p.hasLocalFolder!==false);
+    if(!others.length){toast(t('먼저 별도의 빈 폴더를 프로젝트로 연결해 주세요.'));return;}
+    projectChoices(t('Worktree 만들기'),t('원본의 현재 커밋에서 새 브랜치를 만듭니다. 별도의 빈 로컬 프로젝트 폴더를 선택하세요. 커밋되지 않은 변경은 복사하지 않습니다.'),others.map(destination=>({label:destination.name||destination.key,
+      run:async()=>{
+        if(projectWorkBusy()||state.permissions==='read-only'||scope.expectedThreadId!==(state.threadId||'')||scope.workspaceKey!==(state.workspace?.key||''))return;
+        if(!confirm(t('이 빈 폴더에 Worktree를 만들까요?')+'\n'+destination.name))return;
+        close('project-link-dialog');
+        const result=await call('projects.worktree.create',{...scope,sourceKey:source.key,destinationKey:destination.key});
+        sidebar(false);toast(t('Worktree 생성: {branch}',{branch:result.branch}));
+      }
+    })),source.key);
+  }
   function projectAction(project, trigger) {
     projectMenuFocus = trigger;
     $('project-actions-title').textContent = project.name || t('프로젝트');
@@ -1465,7 +1497,10 @@
     ];
     if (project.projectId) actions.push(action(t('프로젝트 내보내기'), () => exportProject(project), undefined, () => false));
     if (project.nameConflicts?.length) actions.push(action(t('이름 충돌 해결'), () => resolveProjectName(project)));
-    if (project.available !== false) actions.unshift(action(t('새 대화'), () => newChat(project.key), undefined, () => false));
+    if (project.available !== false) {
+      actions.unshift(action(t('새 대화'), () => newChat(project.key), undefined, () => false));
+      if(project.hasLocalFolder!==false)actions.push(action(t('Worktree 만들기'),()=>createWorktree(project),undefined,()=>projectWorkBusy()||state.permissions==='read-only'));
+    }
     if (project.available === false) actions.push(action(t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), () => pickFolder(project.key)));
     else if (project.hasLocalFolder !== false) actions.push(action(t('폴더 변경'), async () => {
       if (confirm(t('기존 대화의 작업 폴더도 변경됩니다. 폴더를 바꿀까요?'))) await pickFolder(project.key);
@@ -1475,6 +1510,11 @@
     actions.push(action(t(project.bindings?.length > 1 ? '기본 로컬 연결 해제' : '프로젝트 목록에서 제거'), () => removeProject(project), 'secondary-button danger', () => projectRemovalBusy(project)));
     $('project-actions').replaceChildren(...actions);
     show('project-actions-dialog');
+  }
+  async function forkChat(id,untilMessageId='',scope=queueScope()) {
+    if(projectWorkBusy()||state.sessionStorage?.recoveryRequired)return;
+    if(scope.expectedThreadId!==(state.threadId||'')||scope.workspaceKey!==(state.workspace?.key||''))return;
+    await call('chat.fork',{...scope,id,untilMessageId});sidebar(false);toast(t('새 대화로 분기했습니다.'));
   }
   function sessionAction(session) {
     $('session-actions-title').textContent = session.title || t('대화 관리');
@@ -1487,6 +1527,7 @@
           toast(t('대화 이름을 변경했습니다.'));
         }
       }),
+      action(t('대화 분기'),async()=>{if(!session.busy)await forkChat(session.id);}),
       action(t('삭제'), async () => {
         if (confirm('"' + (session.title || t('대화')) + t('" 대화를 삭제할까요?'))) {
           const result = await call('chat.delete', {id: session.id});
@@ -1591,9 +1632,10 @@
     renderDevtools();
     renderLinux();
     renderPhone();
-    if (changesScope !== reviewScope()) { changesGeneration++; changesScope = reviewScope(); selectedChange = null; $('change-preview').hidden = true; $('change-restore').disabled = true; $('changes-list').replaceChildren(); if ($('changes-dialog').open) $('changes-status').textContent = t('대화 또는 프로젝트가 바뀌었습니다. 새로고침해 주세요.'); }
+    if (changesScope !== reviewScope()) { changesGeneration++; changesScope = reviewScope(); selectedChange = null; resetHunks(); $('change-preview').hidden = true; $('change-restore').disabled = true; $('changes-list').replaceChildren(); if ($('changes-dialog').open) $('changes-status').textContent = t('대화 또는 프로젝트가 바뀌었습니다. 새로고침해 주세요.'); }
     $('changes-turn-diff').textContent = state.turnDiff || t('이 대화에 기록된 작업 diff가 없습니다.');
-    if (selectedChange) $('change-restore').disabled = restoringChange || !selectedChange.data.canRestore || !!state.busy || state.permissions === 'read-only';
+    if (selectedChange) $('change-restore').disabled = restoringChange || hunkApplying || !selectedChange.data.canRestore || projectWorkBusy() || state.permissions === 'read-only';
+    updateHunkControls();
     renderProjects();
     if ($('project-actions-dialog')?.open) $('project-actions').querySelectorAll('button').forEach(button => { button.disabled = button.projectBlocked(); });
     if ($('project-link-dialog')?.open) $('project-link-choices').querySelectorAll('button').forEach(button => { button.disabled = projectWorkBusy() || projectLinkPending; });
@@ -1699,6 +1741,25 @@
     if (!result.entries?.length) $('file-list').append(node('p', t('항목이 없습니다.'), 'empty-note'));
     if (result.truncated) $('file-list').append(node('p', t('일부 검색 결과입니다. 더 구체적인 이름으로 검색하세요.'), 'empty-note'));
   }
+  async function openLocalLink(link,context,thread) {
+    requireFileContext(context);
+    if(thread!==(state.threadId||''))throw new Error(t('대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요.'));
+    const result=await call('files.resolveLink',{path:link.path,workspaceKey:context.workspaceKey,expectedThreadId:thread});
+    requireFileContext(context);
+    if(thread!==(state.threadId||''))return;
+    if(result.directory){
+      setFilePanelOpen(true);sidebar(false);folder=result.path;$('file-query').value='';await listFiles();return;
+    }
+    await openFile(result.path,context);
+    if(link.line&&thread===(state.threadId||'')&&sameFileContext(context)&&openedFile?.path===result.path&&$('editor-dialog').open){
+      const editor=$('editor'),lines=editor.value.split('\n');
+      const line=Math.min(link.line,lines.length);
+      const offset=lines.slice(0,line-1).reduce((sum,text)=>sum+text.length+1,0);
+      editor.focus();editor.setSelectionRange(offset,offset+lines[line-1].length);
+      const lineHeight=parseFloat(getComputedStyle(editor).lineHeight)||20;
+      editor.scrollTop=Math.max(0,(line-2)*lineHeight);
+    }
+  }
   async function openFile(path, context = fileContext()) {
     requireFileContext(context); const version = ++fileReadSeq;
     if (/\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/i.test(path)) {
@@ -1797,6 +1858,59 @@
   }
   async function config() { const result = await call('config.read'); configOriginal = result.content; $('config-editor').value = result.content; show('config-dialog'); }
   let changesGeneration = 0, changesScope = '', selectedChange = null, restoringChange = false;
+  let hunkGeneration=0,hunkApplying=false,hunkKind='unstaged';
+  function resetHunks(visible=false){
+    hunkGeneration++;
+    $('change-hunks').hidden=!visible;
+    $('hunk-list').replaceChildren();
+    $('hunk-status').textContent='';
+    $('hunk-unstaged').setAttribute('aria-pressed','false');
+    $('hunk-staged').setAttribute('aria-pressed','false');
+  }
+  function updateHunkControls(){
+    const blocked=hunkApplying||restoringChange||projectWorkBusy()||state.permissions==='read-only'||!!state.terminal?.running;
+    $('hunk-list').querySelectorAll('[data-hunk-action]').forEach(b=>{b.disabled=blocked;});
+  }
+  async function applyHunk(selection,row,kind,action){
+    if(hunkApplying||restoringChange||projectWorkBusy()||state.permissions==='read-only'||selectedChange!==selection)return;
+    const scope=reviewScope(),label=t({stage:'이 구간 스테이징',unstage:'이 구간 스테이징 해제',revert:'이 구간 되돌리기'}[action]);
+    if(!confirm(selection.data.path+'\n'+label+'?'))return;
+    if(scope!==reviewScope()||selection!==selectedChange)return;
+    hunkApplying=true;updateHunkControls();
+    try{
+      await call('changes.hunk.apply',{workspaceKey:selection.workspaceKey,token:row.token,action});
+      toast(t('선택한 변경 구간에 적용했습니다.'));
+      if(scope===reviewScope()&&selectedChange===selection){
+        hunkApplying=false; await previewChange('git',selection.data.path);
+        if(selectedChange?.kind==='git'&&selectedChange.data.path===selection.data.path)await loadHunks(kind);
+      }
+      if(scope===reviewScope()&&!$('file-panel').hidden)await listFiles();
+    }catch(error){
+      if(scope===reviewScope()&&selectedChange===selection){$('hunk-status').textContent=error.message;$('hunk-list').replaceChildren();}
+      else toast(error.message);
+    }finally{hunkApplying=false;updateHunkControls();}
+  }
+  async function loadHunks(kind){
+    const selection=selectedChange;if(selection?.kind!=='git'||hunkApplying)return;
+    const generation=++hunkGeneration,scope=reviewScope();hunkKind=kind;
+    $('hunk-unstaged').setAttribute('aria-pressed',String(kind==='unstaged'));
+    $('hunk-staged').setAttribute('aria-pressed',String(kind==='staged'));
+    $('hunk-list').replaceChildren();$('hunk-status').textContent=t('불러오는 중…');
+    try{
+      const result=await call('changes.hunks',{workspaceKey:selection.workspaceKey,path:selection.data.path,kind});
+      if(generation!==hunkGeneration||scope!==reviewScope()||selection!==selectedChange)return;
+      $('hunk-status').textContent=result.note||(!result.hunks?.length?t('변경 구간이 없습니다.'):t('선택한 구간에만 적용됩니다.'));
+      for(const row of result.hunks||[]){
+        const item=node('section',null,'git-hunk'),code=node('pre',row.text,'change-diff'),actions=node('div',null,'git-hunk-actions');
+        for(const action of kind==='staged'?['unstage']:row.canRevert?['stage','revert']:['stage']){
+          const b=button(t({stage:'이 구간 스테이징',unstage:'이 구간 스테이징 해제',revert:'이 구간 되돌리기'}[action]),()=>applyHunk(selection,row,kind,action),action==='revert'?'secondary-button subtle-danger':'secondary-button');
+          b.dataset.hunkAction=action;actions.append(b);
+        }
+        item.append(code,actions);$('hunk-list').append(item);
+      }
+      updateHunkControls();
+    }catch(error){if(generation===hunkGeneration&&scope===reviewScope())$('hunk-status').textContent=error.message;}
+  }
   const reviewScope = () => (state.workspace?.key || '') + '\0' + (state.threadId || '');
   const reviewArgs = extra => ({workspaceKey:state.workspace?.key || '', ...extra});
   function commentOnDiffLine(selection,line,scope){
@@ -1834,11 +1948,11 @@
   }
   async function previewChange(kind, value) {
     const generation=++changesGeneration, scope=reviewScope(), args=reviewArgs(kind==='git'?{path:value}:{id:value});
-    selectedChange=null; $('change-restore').disabled=true; $('changes-status').textContent=t('파일 내용을 확인하는 중…');
+    selectedChange=null; resetHunks(); $('change-restore').disabled=true; $('changes-status').textContent=t('파일 내용을 확인하는 중…');
     const action=kind==='git'?'changes.preview':kind==='backup'?'changes.backupPreview':'recovery.preview';
     try {
       const data=await call(action,args); if(generation!==changesGeneration || scope!==reviewScope())return;
-      selectedChange={kind,data,workspaceKey:args.workspaceKey};
+      selectedChange={kind,data,workspaceKey:args.workspaceKey}; resetHunks(kind==='git');
       $('change-path').textContent=data.path; $('change-note').textContent=data.note || '';
       if (data.previewLimited) $('change-diff').textContent = t('텍스트 전체를 표시할 수 없는 파일입니다.\n이전: ') + data.before + '\nSHA-256: ' + data.beforeSha256 + t('\n현재: ') + data.after + '\nSHA-256: ' + data.afterSha256;
       else showFileDiff(data.before,data.after);
@@ -1849,7 +1963,7 @@
   }
   async function loadChanges(history=false) {
     const generation=++changesGeneration, scope=reviewScope(), args=reviewArgs({}); changesScope=scope;
-    selectedChange=null; $('change-preview').hidden=true; $('change-restore').disabled=true;
+    selectedChange=null; resetHunks(); $('change-preview').hidden=true; $('change-restore').disabled=true;
     show('changes-dialog'); sidebar(false); $('changes-list').replaceChildren(); $('changes-status').textContent=t('불러오는 중…');
     try {
       const result=await call(history?'changes.history':'changes.list',args);
@@ -1863,7 +1977,7 @@
     } catch(error) { if(generation===changesGeneration) $('changes-status').textContent=error.message+t(' 문서 제공자 파일은 복구 사본에서 확인할 수 있습니다.'); }
   }
   async function restoreChange() {
-    const selected=selectedChange; if(!selected || !selected.data.canRestore || restoringChange)return;
+    const selected=selectedChange; if(!selected || !selected.data.canRestore || restoringChange || hunkApplying || projectWorkBusy())return;
     if(selected.workspaceKey!==(state.workspace?.key || ''))throw new Error(t('프로젝트가 바뀌었습니다.'));
     if(!confirm(selected.data.path+'\n'+(selected.data.actionLabel || t('복원'))+t('할까요?')))return;
     restoringChange=true; $('change-restore').disabled=true;
@@ -2392,7 +2506,7 @@
   on('file-close', () => setFilePanelOpen(false)); on('file-up', async () => { folder = C.parent(folder); await listFiles(); });
   on('file-query', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => listFiles($('file-query').value.trim()).catch(e => toast(e.message)), 300); }, 'input');
   ['file-new', 'folder-new'].forEach(id => on(id, async () => { const context = fileContext(), destination = folder; const name = await fileInput(context, id === 'file-new' ? t('새 파일') : t('새 폴더'), t('이름을 입력하세요.')); if (name) await mutate(id === 'file-new' ? 'mobile_create' : 'mobile_mkdir', {path:C.join(destination, name), content:''}, context); }));
-  on('show-changes', () => { closeToolMenu(); return loadChanges(); }); on('changes-refresh', () => loadChanges()); on('changes-history', () => loadChanges(true)); on('change-restore', restoreChange);
+  on('show-changes', () => { closeToolMenu(); return loadChanges(); }); on('changes-refresh', () => loadChanges()); on('changes-history', () => loadChanges(true)); on('change-restore', restoreChange); on('hunk-unstaged',()=>loadHunks('unstaged')); on('hunk-staged',()=>loadHunks('staged'));
   on('editor-save', saveEditor);
   on('editor-delete', async () => { const file = currentEditor(); await mutate('mobile_delete', {path:file.path}, file.context); if (openedFile === file) { fileDrafts.delete(fileDraftKey(file.context, file.path)); openedFile = null; close('editor-dialog'); } });
   on('editor-rename', () => relocateEditor('mobile_rename'));

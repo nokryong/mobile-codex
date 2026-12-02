@@ -184,7 +184,31 @@
     });
     return {hunks:selected,truncated,approximate,identical:String(before??'')===String(after??'')};
   }
+  // Only file-shaped links become local actions. No scheme other than file,
+  // no authority, encoded traversal, control character, or arbitrary URI.
+  function localFileReference(value) {
+    if(typeof value!=='string'||value.length>4096)return null;
+    let raw=value.trim(),line=0;
+    if(raw.startsWith('<')&&raw.endsWith('>'))raw=raw.slice(1,-1);
+    if(/^file:\/\/\//i.test(raw))raw=raw.slice(7);
+    else if(/^[a-z][a-z\d+.-]*:/i.test(raw)||raw.startsWith('//'))return null;
+    const fragment=raw.match(/#L(\d+)(?:-L\d+)?$/i);
+    if(fragment){line=Number(fragment[1]);raw=raw.slice(0,fragment.index);}
+    else if(raw.includes('#'))return null;
+    try{raw=decodeURIComponent(raw);}catch{return null;}
+    if(!fragment){
+      const suffix=raw.match(/:(\d+)(?::\d+)?$/);
+      if(suffix){line=Number(suffix[1]);raw=raw.slice(0,suffix.index);}
+    }
+    if(!raw||/[\u0000-\u001f\u007f\\:]/.test(raw)||raw.startsWith('//')||raw.includes('?'))return null;
+    const path=raw.length>1&&raw.endsWith('/')?raw.slice(0,-1):raw;
+    const body=path.startsWith('./')?path.slice(2):path.startsWith('/')?path.slice(1):path;
+    if(body&&body.split('/').some(part=>!part||part==='.'||part==='..'||part.toLowerCase()==='.git'))return null;
+    if(!raw.startsWith('/')&&!raw.startsWith('./')&&!raw.includes('/')&&!/\.[a-z\d_-]+$/i.test(raw)&&!/^(makefile|dockerfile|license|readme|copying|notice|gemfile|rakefile)$/i.test(raw))return null;
+    return {path,line:Number.isSafeInteger(line)&&line>0&&line<=1000000?line:0};
+  }
   const core={
+    localFileReference,
     fileDiff,
     chatIconNames(){return chatIcons.slice();},
     chatIconUrl, characterFolder,

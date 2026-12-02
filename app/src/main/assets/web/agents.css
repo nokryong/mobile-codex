@@ -129,3 +129,11 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .agent-invocation-rows { max-height:240px; overflow:auto; }
 .agent-invocation-row { display:flex; flex-direction:column; gap:2px; border-top:1px solid var(--divider); padding:6px 0; overflow-wrap:anywhere; }
 .agent-invocation-row small { color:var(--text-3); }
+
+/* Project tools: message forks and native Git hunk review. */
+.message-actions .message-fork { font-size:var(--fs-xs); padding:4px 8px; min-height:30px; }
+.local-file-link { overflow-wrap:anywhere; }
+.git-hunks { margin-top:14px; padding-top:10px; border-top:1px solid var(--divider); }
+.git-hunk { margin:8px 0; border:1px solid var(--divider); border-radius:8px; padding:6px; }
+.git-hunk-actions { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+.git-hunk-actions button[aria-pressed="true"] { font-weight:600; border-color:currentColor; }
