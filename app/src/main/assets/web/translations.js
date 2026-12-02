@@ -1,5 +1,8 @@
 /* UI messages only; user/model/file content is never translated. */
 window.MobileCodexEnglish = {
+  "기존 대화의 작업 폴더도 변경됩니다. 폴더를 바꿀까요?": "This changes the working folder for existing chats too. Change folder?",
+  "변경 줄에 코멘트": "Comment on changed line",
+  "변경 사항을 다시 열어 주세요.": "Reopen the changes view.",
   "전송을 취소했습니다. 다시 보내려면 오류 정보를 다시 열어 확인해 주세요.": "Sending cancelled. Reopen the error report to review it before retrying.",
   "오류 정보가 변경되었습니다. 다시 열어 확인해 주세요.": "The error report changed. Reopen it to review the current report.",
   "오류 정보 보내기": "Send error report",

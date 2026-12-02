@@ -683,20 +683,19 @@
       if (result.status) drawUpdates(result);
     } finally { updateRequestPending = false; drawUpdates(updateState); }
   }
-  function inline(target, text) {
-    // Text nodes only, including untrusted Markdown. Safe links open in external browser.
-    const pattern = /(`+)([^`\n]+?)\1|\*\*([^*\n]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
-    let position = 0;
-    for (const m of text.matchAll(pattern)) {
-      target.append(document.createTextNode(text.slice(position, m.index)));
-      if (m[2] != null) target.append(node('code', m[2]));
-      else if (m[3] != null) target.append(node('strong', m[3]));
-      else if (m[4] != null && m[5] != null) {
-        const link = button(m[4], () => call('ui.openLink', {url: m[5]}), 'inline-link');
-        link.title = m[5];
-        target.append(link);
-      }
-      position = m.index + m[0].length;
+  function inline(target,text) {
+    const pattern = /(`+)([^`\n]+?)\1|\*\*([^*\n]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|~~([^~\n]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<![\w_])_([^_\n]+)_(?![\w_])/g;
+    let position=0;
+    for(const m of text.matchAll(pattern)){
+      target.append(document.createTextNode(text.slice(position,m.index)));
+      if(m[2]!=null)target.append(node('code',m[2]));
+      else if(m[3]!=null)target.append(node('strong',m[3]));
+      else if(m[4]!=null&&m[5]!=null){
+        const link=button(m[4],()=>call('ui.openLink',{url:m[5]}),'inline-link');
+        link.title=m[5];target.append(link);
+      }else if(m[6]!=null)target.append(node('s',m[6]));
+      else target.append(node('em',m[7]??m[8]));
+      position=m.index+m[0].length;
     }
     target.append(document.createTextNode(text.slice(position)));
   }
@@ -844,15 +843,27 @@
     }
     return blocks;
   }
-  function tableCells(line) {
-    const cells = [''];
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '\\' && (line[i + 1] === '|' || line[i + 1] === '\\')) cells[cells.length - 1] += line[++i];
-      else if (ch === '|') cells.push('');
-      else cells[cells.length - 1] += ch;
+  function tableCells(line){
+    const s=line.trim(),cells=[''];let hasPipe=false,lastSeparator=-1;
+    for(let i=0;i<s.length;i++){
+      const ch=s[i];
+      if(ch==='\\'&&(s[i+1]==='|'||s[i+1]==='\\')){cells[cells.length-1]+=s[++i];continue;}
+      if(ch==='`'){
+        let end=i+1;while(s[end]==='`')end++;
+        const ticks=s.slice(i,end);let close=end;
+        while((close=s.indexOf(ticks,close))!==-1){
+          if(s[close-1]!=='`'&&s[close+ticks.length]!=='`')break;
+          close+=ticks.length;
+        }
+        if(close>=0){cells[cells.length-1]+=s.slice(i,close+ticks.length);i=close+ticks.length-1;continue;}
+        cells[cells.length-1]+=ticks;i=end-1;continue;
+      }
+      if(ch==='|'){hasPipe=true;lastSeparator=i;cells.push('');}
+      else cells[cells.length-1]+=ch;
     }
-    return cells.slice(1, -1);
+    if(s.startsWith('|'))cells.shift();
+    if(lastSeparator===s.length-1)cells.pop();
+    return {cells:cells.map(c=>c.trim()),hasPipe};
   }
   function renderProseLines(target, content) {
     let paragraph = null, list = null;
@@ -862,27 +873,29 @@
       if (!line.trim()) { paragraph = null; list = null; continue; }
       const image = line.match(/^\s*!\[([^\]]*)\]\((?:<([^>]+)>|([^\n]+))\)\s*$/);
       if (image) { imageReference(target, image[2] || image[3], image[1]); paragraph = null; list = null; continue; }
-      const isTableRow = /^\s*\|(.+)\|\s*$/.test(line);
-      const nextLine = lines[i + 1] || '';
-      const isDelimiter = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(nextLine);
-      if (isTableRow && isDelimiter) {
+      const header = tableCells(line);
+      const delimiter = tableCells(lines[i + 1] || '');
+      if (header.hasPipe && header.cells.length > 0 && header.cells.length <= 20 &&
+          header.cells.length === delimiter.cells.length &&
+          delimiter.cells.every(cell => /^:?-{3,}:?$/.test(cell))) {
         paragraph = null; list = null;
         const wrap = node('div', null, 'table-wrap');
         const table = node('table', null, 'markdown-table');
         const thead = node('thead'), headerRow = node('tr');
-        const headerCells = tableCells(line);
-        for (const cell of headerCells) {
-          const th = node('th'); inline(th, cell.trim()); headerRow.append(th);
-        }
+        const alignments = delimiter.cells.map(cell => cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : 'left');
+        header.cells.forEach((cell, c) => {
+          const th = node('th'); th.style.textAlign = alignments[c]; inline(th, cell); headerRow.append(th);
+        });
         thead.append(headerRow); table.append(thead);
         i++;
         const tbody = node('tbody');
-        while (i + 1 < lines.length && /^\s*\|(.+)\|\s*$/.test(lines[i + 1])) {
+        while (i + 1 < lines.length && lines[i + 1].trim()) {
+          const row = tableCells(lines[i + 1]);
+          if (!row.hasPipe) break;
           i++;
           const tr = node('tr');
-          const cells = tableCells(lines[i]);
-          for (let c = 0; c < headerCells.length; c++) {
-            const td = node('td'); inline(td, (cells[c] || '').trim()); tr.append(td);
+          for (let c = 0; c < header.cells.length; c++) {
+            const td = node('td'); td.style.textAlign = alignments[c]; inline(td, row.cells[c] || ''); tr.append(td);
           }
           tbody.append(tr);
         }
@@ -1380,6 +1393,9 @@
     if (project.nameConflicts?.length) actions.push(action(t('이름 충돌 해결'), () => resolveProjectName(project)));
     if (project.available !== false) actions.unshift(action(t('새 대화'), () => newChat(project.key), undefined, () => false));
     if (project.available === false) actions.push(action(t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), () => pickFolder(project.key)));
+    else if (project.hasLocalFolder !== false) actions.push(action(t('폴더 변경'), async () => {
+      if (confirm(t('기존 대화의 작업 폴더도 변경됩니다. 폴더를 바꿀까요?'))) await pickFolder(project.key);
+    }));
     if (project.projectId && (state.projects || []).some(p => p.projectId && p.projectId !== project.projectId)) actions.push(action(t('프로젝트 병합'), () => mergeProject(project)));
     if (project.bindings?.length > 1) actions.push(action(t('기본 로컬 폴더'), () => chooseProjectBinding(project)));
     actions.push(action(t(project.bindings?.length > 1 ? '기본 로컬 연결 해제' : '프로젝트 목록에서 제거'), () => removeProject(project), 'secondary-button danger', () => projectRemovalBusy(project)));
@@ -1709,6 +1725,18 @@
   let changesGeneration = 0, changesScope = '', selectedChange = null, restoringChange = false;
   const reviewScope = () => (state.workspace?.key || '') + '\0' + (state.threadId || '');
   const reviewArgs = extra => ({workspaceKey:state.workspace?.key || '', ...extra});
+  function commentOnDiffLine(selection,line,scope){
+    const number=line.kind==='+'?line.newLine:line.oldLine;
+    const where=selection.data.path+' · '+line.kind+number;
+    return input(t('변경 줄에 코멘트'),where).then(note=>{
+      if(note===null||!note.trim())return;
+      if(selectedChange!==selection||scope!==reviewScope())throw new Error(t('변경 사항을 다시 열어 주세요.'));
+      const block=where+'\n'+line.kind+' '+String(line.text||'').slice(0,500)+'\n'+note.trim();
+      const prompt=$('prompt');
+      prompt.value=[prompt.value,block].filter(Boolean).join('\n\n');
+      close('changes-dialog');saveDraft();sizeComposer();prompt.focus();
+    });
+  }
   function showFileDiff(before, after) {
     const diff=C.fileDiff(before,after),box=$('change-diff');box.replaceChildren();
     if(diff.identical){box.textContent=t('내용 차이가 없습니다.');return;}
@@ -1717,6 +1745,12 @@
       for(const line of hunk.lines){
         if(line.kind==='omitted'){box.append(node('span',`… ${line.count} …\n`,'diff-context'));continue;}
         const oldNumber=line.kind==='+'?'':String(line.oldLine),newNumber=line.kind==='-'?'':String(line.newLine);
+        if (selectedChange?.kind === 'git' && (line.kind === '+' || line.kind === '-')) {
+          const selection=selectedChange,scope=reviewScope();
+          const note=button('+',()=>commentOnDiffLine(selection,line,scope),'diff-note-button');
+          note.setAttribute('aria-label',t('변경 줄에 코멘트')+' '+line.kind+(line.kind==='+'?line.newLine:line.oldLine));
+          box.append(note);
+        }
         box.append(node('span',oldNumber.padStart(5)+' '+newNumber.padStart(5)+' '+line.kind+' '+line.text+'\n',line.kind==='-'?'diff-removed':line.kind==='+'?'diff-added':'diff-context'));
         if(line.noNewline)box.append(node('span',t('\\ 마지막 줄에 줄바꿈 없음')+'\n','diff-context'));
       }
