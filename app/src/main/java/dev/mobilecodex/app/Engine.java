@@ -150,6 +150,8 @@ public final class Engine {
     private File processHome;
     private final AccountProfiles accountProfiles;
     private final PersonalInstructions instructions;
+    private final ProviderSettings providerSettings;
+    private final ProviderInstructions providerInstructions;
     private final DevTools devTools;
     private final LinuxRuntime linux;
     private final LinuxCodexRuntime linuxCodex;
@@ -235,6 +237,7 @@ public final class Engine {
         if (!accountProfiles.hasSavedLogin()) authState = "signed_out";
         processHome = codexHome.root();
         instructions = new PersonalInstructions(codexHome);
+        providerSettings=new ProviderSettings(context); providerInstructions=new ProviderInstructions(context);
         devTools = new DevTools(context);
         linux = new LinuxRuntime(context, devTools, this::linuxChanged);
         linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
@@ -335,6 +338,10 @@ public final class Engine {
             "messageHistory", messageHistory(active == null ? null : active.optJSONArray("messages"), snapshotMessageStart()),
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(),
+            "providerDefaults", providerSettings.defaults(), "localModels", providerSettings.localProfiles(), "widgetsEnabled", providerSettings.widgets(),
+            "codexName", active==null?providerSettings.preference("codex").optString("name","Codex"):active.optString("codexName","Codex"),
+            "codexAlias", active==null?providerSettings.preference("codex").optString("alias"):active.optString("codexAlias"),
+            "sessionModel", active==null?"":active.optString("model"), "sessionEffort",active==null?"":active.optString("effort"),
             "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
@@ -785,6 +792,21 @@ public final class Engine {
                     case "config.save" -> {
                         ensureEngineIdle(); dev.mobilecodex.app.core.Utf8Files.write(new File(codexHome.root(), "config.toml").toPath(), args.getString("content"));
                         stopCodex(); reply.complete(obj("ok", true), null);
+                    }
+                    case "settings.provider.save" -> { ensureEngineIdle(); providerSettings.saveDefault(args); publish(); reply.complete(snapshot(),null); }
+                    case "settings.local.add" -> { ensureEngineIdle(); providerSettings.addLocal(args); publish(); reply.complete(snapshot(),null); }
+                    case "settings.local.remove" -> { ensureEngineIdle(); providerSettings.removeLocal(args.getString("key")); publish(); reply.complete(snapshot(),null); }
+                    case "settings.widgets.set" -> { ensureEngineIdle(); providerSettings.setWidgets(args.getBoolean("enabled")); serverThreadId=""; publish(); reply.complete(snapshot(),null); }
+                    case "instructions.provider.read" -> {
+                        if(!linux.status().optBoolean("installed"))throw new IOException(t("먼저 Linux 환경을 설치해 주세요."));
+                        reply.complete(providerInstructions.read(args.getString("provider")),null);
+                    }
+                    case "instructions.provider.save" -> {
+                        ensureRuntimeSettingsIdle();
+                        if(agentRequests.get()>0||!linux.status().optBoolean("installed"))throw new IOException(t("Linux 환경과 에이전트 상태를 확인해 주세요."));
+                        JSONObject saved=providerInstructions.save(args.getString("provider"),args.getString("content"),args.getString("revision"));
+                        if(agentBridge!=null)agentBridge.close();
+                        reply.complete(saved,null);
                     }
                     case "instructions.read" -> reply.complete(instructions.read(), null);
                     case "instructions.save" -> {
