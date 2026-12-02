@@ -1443,7 +1443,7 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status()) + ChatIconInstructions.forEnabled(chatIconsEnabled);
+            + linuxInstructions(linux.status()) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
     }
     static String linuxInstructions(JSONObject state) {
         if (!state.optBoolean("installed") || !state.optBoolean("enabled"))
@@ -3278,7 +3278,7 @@ public final class Engine {
                 context.startForegroundService(new Intent(context, EngineService.class));
                 agentRequest("agents.run",obj("runId",turn.runId,"sessionId",run.local,"memberId",id,"provider","local","mode","chat",
                     "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context,chatIconsEnabled)
-                    +"\n로컬 모델은 텍스트 대화 전용입니다. 파일 내용·첨부 이미지·실행 권한은 제공되지 않습니다."),
+                    +"\n로컬 모델은 텍스트 대화 전용입니다. 파일 내용·첨부 이미지·실행 권한은 제공되지 않습니다."+WidgetInstructions.forEnabled(providerSettings.widgets())),
                     (result,error)->{if(error!=null)io.execute(()->agentRunEvent(obj("runId",turn.runId,"kind","error","message",unwrap(error).getMessage())));});
                 return;
             }
@@ -3296,7 +3296,7 @@ public final class Engine {
             agentRequest("agents.run", obj("runId", turn.runId, "sessionId", run.local, "memberId", id, "provider", member.optString("provider"),
                 "model", member.optString("model"), "effort", member.optString("effort"), "mode", mode, "projectKey", projectKey,
                 "approvalMode", member.optString("approvalMode", "ask"), "nativeSession", member.optString("nativeSession"),
-                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled), "images", run.invitedImages), (result, error) -> {
+                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)+WidgetInstructions.forEnabled(providerSettings.widgets()), "images", run.invitedImages), (result, error) -> {
                     if (error != null) io.execute(() -> agentRunEvent(obj("runId", turn.runId, "kind", "error", "message", unwrap(error).getMessage())));
                 });
         } catch (Exception e) {

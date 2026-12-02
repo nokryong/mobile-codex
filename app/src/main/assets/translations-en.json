@@ -1356,5 +1356,6 @@
   "심볼릭 링크 지침 파일은 편집할 수 없습니다.": "Symbolic-link instruction files cannot be edited.",
   "지침 파일이 변경되었습니다. 다시 불러와 주세요.": "Instructions changed. Reload before saving.",
   "먼저 Linux 환경을 설치해 주세요.": "Install the Linux environment first.",
-  "Linux 환경과 에이전트 상태를 확인해 주세요.": "Check Linux and agent status first."
+  "Linux 환경과 에이전트 상태를 확인해 주세요.": "Check Linux and agent status first.",
+  "완료 {done}/{total}": "Completed {done}/{total}"
 }

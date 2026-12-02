@@ -1,5 +1,6 @@
 /* UI messages only; user/model/file content is never translated. */
 window.MobileCodexEnglish = {
+  "완료 {done}/{total}": "Completed {done}/{total}",
   "AI 설정": "AI settings",
   "Claude / Gemini 지침": "Claude / Gemini instructions",
   "제공자": "Provider",

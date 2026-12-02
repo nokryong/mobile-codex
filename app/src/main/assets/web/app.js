@@ -884,6 +884,47 @@
     card.append(head, pre);
     return card;
   }
+  const widgetValues=new Map();
+  function renderMobileWidget(raw,messageId,blockIndex){
+    const spec=C.parseMobileWidget(raw);if(!spec)return null;
+    const key=JSON.stringify([state.threadId||'',messageId,blockIndex,raw]);
+    let remembered=widgetValues.get(key);
+    if(!remembered){remembered=Object.create(null);widgetValues.set(key,remembered);while(widgetValues.size>64)widgetValues.delete(widgetValues.keys().next().value);}
+    const section=node('section',null,'mobile-widget');section.append(node('strong',spec.title,'mobile-widget-title'));
+    if(spec.kind==='calculator'){
+      const values=Object.create(null),outputs=node('div',null,'mobile-widget-results');
+      const resultNodes=spec.outputs.map(result=>{const row=node('div',null,'mobile-widget-result'),value=node('output','');row.append(node('span',result.label),value);outputs.append(row);return {result,value};});
+      const update=()=>{for(const {result,value} of resultNodes){const n=C.mobileWidgetValue(result.expr,values);value.textContent=n===null?'—':n.toLocaleString(L.language(),{maximumFractionDigits:4})+(result.unit?' '+result.unit:'');}};
+      for(const input of spec.inputs){
+        const field=node('label',null,'mobile-widget-input'),heading=node('span',null,'mobile-widget-input-label'),amount=node('output',''),slider=node('input');
+        slider.type='range';slider.min=String(input.min);slider.max=String(input.max);slider.step=String(input.step);slider.value=String(typeof remembered[input.id]==='number'?remembered[input.id]:input.value);
+        slider.setAttribute('aria-label',input.label);heading.append(node('span',input.label),amount);field.append(heading,slider);section.append(field);
+        const sync=()=>{values[input.id]=Number(slider.value);remembered[input.id]=values[input.id];amount.textContent=values[input.id].toLocaleString(L.language(),{maximumFractionDigits:4})+(input.unit?' '+input.unit:'');update();};
+        slider.addEventListener('input',sync);sync();
+      }
+      section.append(outputs);update();
+    }else if(spec.kind==='checklist'){
+      const progress=node('small',''),items=[];
+      const update=()=>{progress.textContent=t('완료 {done}/{total}',{done:items.filter(x=>x.checked).length,total:items.length});};
+      section.append(progress);
+      spec.items.forEach((item,i)=>{
+        const row=node('label',null,'mobile-widget-check'),check=node('input');check.type='checkbox';check.checked=remembered['check'+i]===true;
+        check.addEventListener('change',()=>{remembered['check'+i]=check.checked;update();});items.push(check);row.append(check,node('span',item));section.append(row);
+      });update();
+    }else if(spec.kind==='choice'){
+      const select=node('select'),detail=node('p','','mobile-widget-detail');
+      spec.options.forEach((option,i)=>select.add(new Option(option.label,String(i))));
+      select.setAttribute('aria-label',spec.title);select.value=String(Number.isInteger(remembered.choice)?remembered.choice:0);
+      const update=()=>{remembered.choice=Number(select.value)||0;detail.textContent=spec.options[remembered.choice]?.detail||'';};
+      select.addEventListener('change',update);section.append(select,detail);update();
+    }else if(spec.kind==='bar'){
+      const maximum=Math.max(1,...spec.rows.map(row=>row.value));
+      for(const item of spec.rows){const row=node('div',null,'mobile-widget-bar'),heading=node('span',null,'mobile-widget-input-label'),bar=node('progress');
+        heading.append(node('span',item.label),node('strong',item.value.toLocaleString(L.language(),{maximumFractionDigits:4})));
+        bar.max=maximum;bar.value=item.value;bar.setAttribute('aria-label',item.label);row.append(heading,bar);section.append(row);}
+    }
+    return section;
+  }
   function parseMarkdownBlocks(text) {
     const blocks = [];
     const codeFence = /```([^\n]*)\n([\s\S]*?)(?:```|$)/g;
@@ -892,7 +933,7 @@
       if (match.index > lastIndex) {
         blocks.push({type:'prose', content: text.slice(lastIndex, match.index)});
       }
-      blocks.push({type:'code', lang: match[1], content: match[2]});
+      blocks.push({type:'code',lang:match[1],content:match[2],closed:match[0].endsWith('```')});
       lastIndex = codeFence.lastIndex;
     }
     if (lastIndex < text.length) {
@@ -980,14 +1021,16 @@
       }
     }
   }
-  function prose(target, text) {
+  function prose(target,text,messageId,streaming){
     target.replaceChildren();
-    // Deliberately construct text nodes: model output and file names cannot inject HTML.
-    const blocks = parseMarkdownBlocks(text);
-    for (const block of blocks) {
-      if (block.type === 'code') target.append(codeCard(block.lang, block.content));
-      else renderProseLines(target, block.content);
-    }
+    // Render only complete declarative widget fences in completed assistant messages.
+    const blocks=parseMarkdownBlocks(text);
+    blocks.forEach((block,index)=>{
+      if(block.type==='code'){
+        const widget=state.widgetsEnabled!==false&&!streaming&&block.closed&&block.lang.trim().toLowerCase()==='mobile-widget'?renderMobileWidget(block.content,messageId,index):null;
+        target.append(widget||codeCard(block.lang,block.content));
+      }else renderProseLines(target,block.content);
+    });
   }
   function renderMessageIconTags(target, pack, previousIcons, streaming) {
     // Replace only assistant prose. Code examples and user messages retain their literal text.
@@ -995,7 +1038,7 @@
     const nodes = [];
     while (walker.nextNode()) {
       const textNode = walker.currentNode;
-      if (!textNode.parentElement?.closest('code,pre,button')) nodes.push(textNode);
+      if (!textNode.parentElement?.closest('code,pre,button,.mobile-widget')) nodes.push(textNode);
     }
     for (const textNode of nodes) {
       const text = textNode.nodeValue || '';
@@ -1159,7 +1202,7 @@
       el.classList.toggle('agent-message', !!m.agent);
       const agentPack = agentCharacter(m.agent || 'codex');
       const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
-      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope()]);
+      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope(),state.widgetsEnabled]);
       if (el.dataset.signature !== signature) {
         el.dataset.signature = signature;
         if (m.role === 'user') {
@@ -1173,7 +1216,7 @@
         }
         else {
           const previousIcons = [...el.querySelectorAll('.chat-character[data-message-icon-key]')];
-          prose(el, m.text || '');
+          prose(el,m.text||'',m.id,streaming);
           renderMessageIconTags(el, agentPack, previousIcons, streaming);
           if (m.kind === 'proConsultation') {
             const status = {completed:t('검토 완료'),failed:t('검토 실패'),cancelled:t('검토 취소됨'),timeout:t('검토 시간 초과')}[m.status];

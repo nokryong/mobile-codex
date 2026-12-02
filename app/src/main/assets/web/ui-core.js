@@ -207,7 +207,60 @@
     if(!raw.startsWith('/')&&!raw.startsWith('./')&&!raw.includes('/')&&!/\.[a-z\d_-]+$/i.test(raw)&&!/^(makefile|dockerfile|license|readme|copying|notice|gemfile|rakefile)$/i.test(raw))return null;
     return {path,line:Number.isSafeInteger(line)&&line>0&&line<=1000000?line:0};
   }
+  // Declarative widgets are data, never HTML, script, URLs, or native actions.
+  const widgetNumber=v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e12;
+  const widgetText=(v,max)=>typeof v==='string'&&v.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v);
+  function parseMobileWidget(raw){
+    if(typeof raw!=='string'||raw.length>16384)return null;
+    try{
+      const w=JSON.parse(raw);
+      const record=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
+      const boundedArray=(v,min,max)=>Array.isArray(v)&&v.length>=min&&v.length<=max;
+      if(!record(w,['kind','title','inputs','outputs','items','options','rows'])||!widgetText(w.title,120))return null;
+      if(w.kind==='calculator'){
+        if(!boundedArray(w.inputs,1,8)||!boundedArray(w.outputs,1,6))return null;
+        const ids=new Set();
+        for(const input of w.inputs){
+          if(!record(input,['id','label','min','max','step','value','unit'])||typeof input.id!=='string'||!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(input.id)||ids.has(input.id)||!widgetText(input.label,120)||!widgetText(input.unit||'',24))return null;
+          if(![input.min,input.max,input.step,input.value].every(widgetNumber)||input.max<=input.min||input.step<=0||input.value<input.min||input.value>input.max||(input.max-input.min)/input.step>100000)return null;
+          ids.add(input.id);
+        }
+        let count=0;
+        function expr(value,depth=0){
+          if(depth>10||++count>128)return false;
+          if(widgetNumber(value))return true;
+          if(!Array.isArray(value))return false;
+          if(value[0]==='ref')return value.length===2&&typeof value[1]==='string'&&ids.has(value[1]);
+          if(value[0]==='round'||value[0]==='abs')return value.length===2&&expr(value[1],depth+1);
+          return value.length===3&&['+','-','*','/','min','max'].includes(value[0])&&expr(value[1],depth+1)&&expr(value[2],depth+1);
+        }
+        if(!w.outputs.every(o=>record(o,['label','expr','unit'])&&widgetText(o.label,120)&&widgetText(o.unit||'',24)&&expr(o.expr)))return null;
+        return w;
+      }
+      if(w.kind==='checklist')return boundedArray(w.items,1,20)&&w.items.every(x=>widgetText(x,180))?w:null;
+      if(w.kind==='choice')return boundedArray(w.options,1,12)&&w.options.every(o=>record(o,['label','detail'])&&widgetText(o.label,120)&&widgetText(o.detail,800))?w:null;
+      if(w.kind==='bar')return boundedArray(w.rows,1,24)&&w.rows.every(o=>record(o,['label','value'])&&widgetText(o.label,120)&&widgetNumber(o.value)&&o.value>=0)?w:null;
+      return null;
+    }catch{return null;}
+  }
+  function mobileWidgetValue(expr,values){
+    // This evaluator accepts only numeric constants and the fixed arithmetic grammar.
+    function evaluate(x,depth=0){
+      if(depth>10)return NaN;
+      if(widgetNumber(x))return x;
+      if(!Array.isArray(x))return NaN;
+      if(x[0]==='ref')return Object.prototype.hasOwnProperty.call(values,x[1])&&widgetNumber(values[x[1]])?values[x[1]]:NaN;
+      const a=evaluate(x[1],depth+1),b=x.length===3?evaluate(x[2],depth+1):0;
+      if(!Number.isFinite(a)||!Number.isFinite(b))return NaN;
+      const v=({'+':()=>a+b,'-':()=>a-b,'*':()=>a*b,'/':()=>b===0?NaN:a/b,min:()=>Math.min(a,b),max:()=>Math.max(a,b),round:()=>Math.round(a),abs:()=>Math.abs(a)})[x[0]];
+      // Never invoke inherited properties such as constructor/toString.
+      if(!['+','-','*','/','min','max','round','abs'].includes(x[0]))return NaN;
+      const result=v();return widgetNumber(result)?result:NaN;
+    }
+    const value=evaluate(expr);return Number.isFinite(value)?value:null;
+  }
   const core={
+    parseMobileWidget,mobileWidgetValue,
     localFileReference,
     fileDiff,
     chatIconNames(){return chatIcons.slice();},
