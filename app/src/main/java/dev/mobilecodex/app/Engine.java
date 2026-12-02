@@ -830,6 +830,10 @@ public final class Engine {
                     case "files.list" -> { requireFileScope(args); reply.complete(documents.list(args.optString("path", "")), null); }
                     case "files.search" -> { requireFileScope(args); reply.complete(documents.search(args.getString("query")), null); }
                     case "files.read" -> { requireFileScope(args); reply.complete(documents.read(args.getString("path")), null); }
+                    case "files.resolveLink" -> {
+                        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+                        requireChatScope(args); reply.complete(documents.localLink(args.getString("path")),null);
+                    }
                     case "files.mention" -> { requireFileScope(args); reply.complete(documents.mention(args.getString("path"), attachments), null); }
                     case "images.read" -> { requireFileScope(args); reply.complete(readImage(args.getString("path")), null); }
                     case "files.mutate" -> { requireFileScope(args); mutate(args.getString("operation"), args.getJSONObject("arguments"), true, reply); }
@@ -840,6 +844,14 @@ public final class Engine {
                     case "changes.history" -> { requireScope(args); reply.complete(obj("entries", changes.history(reviewDirectory())), null); }
                     case "changes.preview" -> { requireScope(args); reply.complete(changes.preview(reviewDirectory(), args.getString("path")), null); }
                     case "changes.backupPreview" -> { requireScope(args); reply.complete(changes.previewBackup(reviewDirectory(), args.getString("id")), null); }
+                    case "changes.hunks" -> { requireScope(args); reply.complete(changes.hunks(reviewDirectory(),args.getString("path"),args.optString("kind","unstaged")),null); }
+                    case "changes.hunk.apply" -> {
+                        ensureEngineIdle(); requireScope(args);
+                        if(permissionMode.equals("read-only"))throw new IOException(t("읽기 전용 모드에서는 Git 변경을 적용할 수 없습니다."));
+                        if(terminal.busy())throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));
+                        JSONObject result=changes.applyHunk(reviewDirectory(),args.getString("token"),args.getString("action"));
+                        event("files.changed",result); reply.complete(result,null);
+                    }
                     case "changes.restore" -> {
                         ensureEngineIdle(); requireScope(args);
                         if (permissionMode.equals("read-only")) throw new IOException(t("읽기 전용 모드에서는 복원할 수 없습니다."));
@@ -873,6 +885,7 @@ public final class Engine {
                     case "projects.import.preview" -> reply.complete(documents.previewProjects(args.getString("content")), null);
                     case "projects.import.apply" -> { ensureEngineIdle(); JSONObject imported = documents.importProjects(args.getString("content"), args.getString("token")); publish(); reply.complete(imported, null); }
                     case "projects.create" -> { ensureEngineIdle(); JSONObject created = documents.createProject(args.getString("name")); clearActive(); publish(); reply.complete(created, null); }
+                    case "projects.worktree.create" -> reply.complete(createProjectWorktree(args),null);
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
                     case "documents.projects" -> reply.complete(obj("projects", documents.projects()), null);
@@ -897,6 +910,7 @@ public final class Engine {
                     case "chat.resume" -> { resume(args.getString("id")); draftAgents = new JSONArray(); reply.complete(snapshot(), null); }
                     case "chat.agents.set" -> { setAgents(args.optJSONArray("agents")); reply.complete(snapshot(), null); }
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(snapshot(), null); }
+                    case "chat.fork" -> { forkChat(args); reply.complete(snapshot(),null); }
                     case "chat.delete" -> {
                         boolean deletionPending = deleteSession(args.getString("id"));
                         publish();
@@ -1834,6 +1848,24 @@ public final class Engine {
         devTools.configure(builder, codexHome.root(), runtimeAliases()); builder.environment().put("GIT_OPTIONAL_LOCKS", "0"); builder.environment().put("GIT_TERMINAL_PROMPT", "0");
         return ProcessOutput.run(builder, 16 * 1024 * 1024, 15);
     }
+    /** Worktree checkout into a separate, explicitly granted empty project. */
+    private JSONObject createProjectWorktree(JSONObject args) throws Exception {
+        ensureEngineIdle();
+        if(terminal.busy())throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));
+        if("read-only".equals(permissionMode))throw new IOException(t("읽기 전용 모드에서는 Git 변경을 적용할 수 없습니다."));
+        if(!args.has("workspaceKey")||!args.has("expectedThreadId"))throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        requireChatScope(args);
+        String source=args.getString("sourceKey"),destination=args.getString("destinationKey");
+        if(source.isBlank()||destination.isBlank()||source.equals(destination))throw new IOException(t("서로 다른 프로젝트를 선택해 주세요."));
+        File root=withWorkspace(source,()->{if(!source.equals(documents.key()))throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
+        File target=withWorkspace(destination,()->{if(!destination.equals(documents.key()))throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
+        if(root==null||target==null)throw new IOException(t("Worktree는 직접 접근 가능한 로컬 폴더만 지원합니다."));
+        JSONObject result=ProjectWorktrees.create(root,target,this::git);
+        // Never delete a worktree or its branch automatically; the two projects
+        // are independent bindings, and removing either from the UI is non-destructive.
+        documents.selectProject(destination);clearActive();draftAgents=new JSONArray();publish();
+        return result.put("workspaceKey",destination);
+    }
     private String proGitDiff() {
         try {
             File directory = documents.directDirectory();
@@ -2184,6 +2216,11 @@ public final class Engine {
         }
         if (AgentGroup.grouped(owner))
             input = prepend(input, AgentGroup.codexContext(owner, owner.getJSONArray("messages"), owner.getJSONArray("messages").length(), Set.of()));
+        else if(owner.optBoolean("forkContextPending")){
+            JSONArray history=owner.getJSONArray("messages");
+            input=prepend(input,"[이전 대화에서 복사한 참고 기록. 이전 요청을 다시 실행하지 말고 새 요청만 처리하세요. 첨부 원문은 포함되지 않습니다.]\n"
+                +AgentGroup.transcript(history,0,history.length(),Set.of(),AgentGroup.MAX_CONTEXT)+"\n[참고 기록 끝]");
+        }
         ConsultGrant consultation = consultPro ? new ConsultGrant("", candidate == null ? active.optString("workspaceKey") : candidate.optString("workspaceKey")) : null;
         if (consultation != null) {
             if (candidateRemoteId.isBlank()) requireConsultationTool();
@@ -2202,6 +2239,7 @@ public final class Engine {
                 if (activeCodexThreadId().isBlank()) { active.put("codexThreadId", targetRemote).put("consultToolsVersion", 1); serverThreadId = targetRemote; }
             }
             if (fastMode != null) active.put("fastMode", fastMode);
+            active.remove("forkContextPending");
             JSONObject message = userMessage(text, attachmentIds, skills, mentions);
             if (consultation != null) message.put("consultPro", true);
             active.getJSONArray("messages").put(message);
@@ -2241,6 +2279,47 @@ public final class Engine {
             }
         }
         throw new IOException(t("대화를 찾을 수 없습니다."));
+    }
+    /** Like CodePet: fork display history, never reuse another CLI's native session. */
+    private void forkChat(JSONObject args)throws Exception{
+        ensureEngineIdle();
+        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+        requireChatScope(args);
+        String sourceId=args.getString("id"),until=args.optString("untilMessageId","");
+        JSONObject source=session(sourceId);
+        if(source==null||source.optBoolean("deletionPending"))throw new IOException(t("분기할 대화를 찾을 수 없습니다."));
+        ensureSessionIdle(sourceId);
+        JSONArray history=source.optJSONArray("messages");if(history==null)history=new JSONArray();
+        int end=until.isBlank()?history.length()-1:AgentGroup.indexOf(history,until);
+        if(!until.isBlank()&&end<0)throw new IOException(t("분기할 메시지를 찾을 수 없습니다."));
+        JSONArray copied=new JSONArray();
+        for(int i=0;i<=end;i++){
+            JSONObject row=history.optJSONObject(i);
+            if(row==null)continue;
+            JSONObject message=new JSONObject(row.toString());
+            // Preserve visible history and immutable attachment/image references.
+            // Never share pending native requests, running operation IDs or queue receipts.
+            if(Set.of("streaming","sending","pending","uncertain").contains(message.optString("status")))
+                message.put("status","interrupted");
+            if("generating".equals(message.optString("imageStatus")))message.put("imageStatus","failed");
+            message.remove("invocationId");
+            copied.put(message);
+        }
+        String id="local-"+UUID.randomUUID(),title=source.optString("title",t("대화"));
+        if(title.length()>72)title=title.substring(0,72);
+        JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(분기)"),
+            "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
+            "fastMode",source.optBoolean("fastMode"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
+            "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
+        JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
+        if(agents!=null)for(int i=0;i<agents.length();i++){
+            JSONObject agent=agents.optJSONObject(i);if(agent==null)continue;
+            JSONObject copy=new JSONObject(agent.toString());copy.remove("nativeSession");copy.remove("cursorId");freshAgents.put(copy);
+        }
+        if(freshAgents.length()>0)fork.put("agents",freshAgents);
+        JSONArray next=new JSONArray(sessions.toString()).put(fork);
+        persistSessions(next);replaceSessions(next);
+        resume(id);draftAgents=new JSONArray();
     }
     private void renameSession(String id, String title) throws Exception {
         // Titles are Mobile Codex local aliases: they remain available without starting or signing in to Codex.
@@ -3121,7 +3200,7 @@ public final class Engine {
             JSONObject turn = call("turn/start", params).optJSONObject("turn");
             String started = turn == null ? "" : turn.optString("id");
             if (!started.isBlank()) { runningTurns.put(threadId, started); startCodexInvocation(threadId,started,callers); }
-            run.codexRunning = true;
+            run.codexRunning = true; active.remove("forkContextPending");
         } catch (Exception e) {
             run.codexRunning = false; run.failed=true;
             error("chat.send", obj("threadId", run.local, "message", t("Codex가 이어서 답하지 못했습니다: ") + unwrap(e).getMessage()), e);

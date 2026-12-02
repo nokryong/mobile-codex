@@ -467,6 +467,24 @@ public final class DocumentStore {
             return value;
         } catch (CharacterCodingException e) { throw new IOException(t("UTF-8 텍스트 파일만 편집할 수 있습니다.")); }
     }
+    /** Resolve a clicked link within the existing project grant, never via an external intent. */
+    synchronized JSONObject localLink(String value) throws Exception {
+        requireWorkspaceAvailable();
+        String path = dev.mobilecodex.app.core.LocalFileLink.relative(value,directDirectory());
+        boolean directory;
+        if (generalSelected()) {
+            File file=local(path);
+            if (!file.isDirectory()&&!file.isFile()) throw new FileNotFoundException(t("파일을 찾을 수 없습니다."));
+            directory=file.isDirectory();
+        } else {
+            File direct=directDirectory();
+            if(direct!=null) dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct,path);
+            directory=resolve(path).directory();
+        }
+        if(!directory&&!dev.mobilecodex.app.core.LocalFileLink.viewable(path))
+            throw new IOException(t("이 파일 형식은 직접 열 수 없습니다."));
+        return obj("path",path,"directory",directory);
+    }
     public synchronized JSONObject read(String path) throws IOException {
         if (generalSelected()) {
             byte[] data = localBytes(local(path), TEXT_LIMIT);
