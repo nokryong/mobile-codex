@@ -54,6 +54,14 @@ final class ProviderSettings {
             "fastMode",provider.equals("codex")&&args.optBoolean("fastMode",current.optBoolean("fastMode"))));
         write("defaults",all);return all;
     }
+    JSONObject delegation(){return obj("enabled",prefs.getBoolean("quota-delegation-enabled",false),"threshold",Math.max(1,Math.min(50,prefs.getInt("quota-delegation-threshold",10))));}
+    JSONObject saveDelegation(JSONObject args)throws Exception{
+        int threshold=args.getInt("threshold");
+        if(threshold<1||threshold>50)throw new IOException(t("자동 위임 기준은 1~50% 사이여야 합니다."));
+        if(!prefs.edit().putBoolean("quota-delegation-enabled",args.getBoolean("enabled")).putInt("quota-delegation-threshold",threshold).commit())
+            throw new IOException(t("설정을 저장하지 못했습니다."));
+        return delegation();
+    }
     boolean widgets(){return prefs.getBoolean("widgets",true);}
     void setWidgets(boolean enabled)throws IOException{if(!prefs.edit().putBoolean("widgets",enabled).commit())throw new IOException(t("설정을 저장하지 못했습니다."));}
     static String localBase(String raw)throws IOException{
