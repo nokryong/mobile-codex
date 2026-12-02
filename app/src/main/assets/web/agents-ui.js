@@ -15,7 +15,7 @@
     const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
     const btn = (text, fn, cls = 'secondary-button') => { const e = el('button', text, cls); e.type = 'button'; e.onclick = () => Promise.resolve().then(fn).catch(error => toast(error.message)); return e; };
     const catalog = [], expanded = new Set(), setupStates = new Map(), accountCards = new Map();
-    let providerCheck = null, setupView = null, panelSignature = '', inviteSignature = '';
+    let providerCheck = null, setupView = null, panelSignature = '', inviteSignature = '', historySignature='', clockState=null, clockReceivedAt=0;
     const providerOf = id => AGENTS.find(a => a.id === id)?.provider || id;
     const cap = id => catalog.find(c => c.id === providerOf(id)) || {};
     const accountName = provider => AGENTS.find(a => a.provider === provider)?.account || provider;
@@ -53,6 +53,54 @@
     }
 
     // ---- Participants panel ---------------------------------------------------------
+    function duration(ms) {
+      const sec=Math.max(0,Math.floor((Number(ms)||0)/1000));
+      return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+    }
+    function updateClocks() {
+      if($('agents-panel')?.hidden)return;
+      const clocks=getState().agentRun?.clocks||{};
+      for(const host of document.querySelectorAll('[data-agent-clock]')){
+        const id=host.dataset.agentClock,clock=clocks[id]||(id==='codex'?getState().codexClock:null);
+        host.hidden=!clock;
+        if(clock)host.textContent=t(id==='codex'?'경과 시간 {time}':'작업 시간 {time}',{time:duration(Number(clock.ms)+(clock.running?Math.max(0,performance.now()-clockReceivedAt):0))});
+      }
+    }
+    window.setInterval(updateClocks,1000);
+    function invocationAccount(row,state){
+      const agent=row.agent==='codex'?'Codex':row.agent==='claude'?'Claude':row.agent==='gemini'?'Gemini':row.agent;
+      const account=(state.accounts||[]).find(a=>a.key&&a.key===row.accountKey);
+      return agent+(account?' · '+(account.label||account.email||''):row.agent==='codex'&&row.accountKey?' · '+row.accountKey.slice(0,10):'');
+    }
+    function renderInvocationHistory() {
+      const panel=$('agents-panel'),state=getState();
+      if(!panel||panel.hidden)return;
+      let host=$('agent-invocation-history');
+      if(!host){
+        host=el('details',null,'agent-invocation-history');host.id='agent-invocation-history';
+        host.append(el('summary'),el('div',null,'agent-invocation-body'));
+        $('agents-list').after(host);
+      }
+      const rows=Array.isArray(state.invocations)?state.invocations:[];
+      const key=JSON.stringify([state.threadId,rows,state.accounts,window.MobileCodexLocale?.language?.()]);
+      if(key===historySignature)return;historySignature=key;
+      host.querySelector('summary').textContent=t('호출 이력 · 최근 {count}건',{count:rows.length});
+      const body=host.querySelector('.agent-invocation-body');body.replaceChildren();
+      if(!rows.length){body.append(el('p',t('기록된 호출이 없습니다.'),'muted'));return;}
+      const counts=new Map();
+      for(const row of rows){const label=invocationAccount(row,state),key=row.agent+'|'+(row.accountKey||'');const current=counts.get(key)||{label,n:0,user:0,peer:0};current.n++;if(row.callers?.includes('user'))current.user++;else if(row.callers?.length)current.peer++;counts.set(key,current);}
+      for(const v of counts.values())body.append(el('p',v.label+' · '+t('{count}회 호출',{count:v.n})+' · '+t('사용자 {user} / 동료 {peer}',{user:v.user,peer:v.peer}),'agent-invocation-summary'));
+      const list=el('div',null,'agent-invocation-rows'),statusLabels={running:'실행 중',completed:'완료',failed:'실패',interrupted:'중단',unknown:'종료 상태 확인 불가'};
+      const callers={user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini'};
+      for(const row of rows){
+        const item=el('div',null,'agent-invocation-row');
+        const source=(row.callers||[]).map(id=>callers[id]).filter(Boolean).join(', ');
+        const date=new Date(Number(row.startedAt));const when=Number.isFinite(date.getTime())?date.toLocaleString(window.MobileCodexLocale?.language?.()):'';
+        item.append(el('strong',invocationAccount(row,state)),el('small',[when,t(statusLabels[row.status]||'종료 상태 확인 불가'),source?t('호출: {name}',{name:source}):'',Number.isFinite(row.workMs)?duration(row.workMs):''].filter(Boolean).join(' · ')));
+        list.append(item);
+      }
+      body.append(list);
+    }
     function status(id) {
       const run = getState().agentRun;
       if (run?.active?.includes(id) || run?.current === id) return run?.states?.[id] || 'responding';
@@ -115,6 +163,7 @@
       section.dataset.agent = id; section.dataset.status = current;
       const row = el('button', null, 'agent-row'); row.type = 'button'; row.setAttribute('aria-expanded', String(expanded.has(id)));
       const copy = el('span', null, 'agent-copy'); copy.append(el('strong', name), el('small', [t(STATUS_LABEL[current]), detail].filter(Boolean).join(' · ')));
+      const clock=el('small',null,'agent-work-time');clock.dataset.agentClock=id;clock.hidden=true;copy.append(clock);
       const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
       use.setAttribute('href', '#i-down'); chevron.append(use); chevron.setAttribute('class', 'agent-chevron'); chevron.setAttribute('aria-hidden', 'true');
       row.append(avatar(id, name, character), copy, chevron);
@@ -130,15 +179,16 @@
     function renderPanel() {
       renderAvatars();
       const panel = $('agents-panel'); if (!panel || panel.hidden) return;
-      const state = getState();
-      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, getCharacters()?.packs, getCharacters()?.selectedPackId, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
+      const state = getState(); renderInvocationHistory();
+      if(clockState!==state){clockState=state;clockReceivedAt=performance.now();}
+      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, !!state.codexClock, getCharacters()?.packs, getCharacters()?.selectedPackId, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
       // Never rebuild a select the user is operating.
-      if (signature === panelSignature || (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) return;
+      if (signature === panelSignature || (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) { updateClocks(); return; }
       panelSignature = signature;
       const modelName = id => (state.models || []).find(m => (m.model || m.id) === id)?.displayName || id;
       const list = [card('codex', 'Codex', modelName($('model').value), codexSettings)];
       for (const agent of agents()) list.push(card(agent.id, agent.name, agent.model || t(PROVIDER_STATE[cap(agent.id).state] || '확인 전'), () => agentSettings(agent), agent.character));
-      $('agents-list').replaceChildren(...list);
+      $('agents-list').replaceChildren(...list); updateClocks();
       $('agents-invite').disabled = AGENTS.every(a => agents().some(x => x.id === a.id));
     }
     function setPanelOpen(open) {

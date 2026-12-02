@@ -76,7 +76,7 @@
           </div>
           <div id="messages" class="messages" aria-live="polite"></div>
           <button id="report-error-open" class="secondary-button report-error" hidden>오류 정보 보내기</button>
-          <div id="activity" class="activity" hidden><span id="activity-character" class="activity-character"></span><span class="pulse-dot"></span><span id="activity-text">작업 중</span></div>
+          <div id="activity" class="activity" hidden><span id="activity-character" class="activity-character"></span><span class="pulse-dot"></span><span id="activity-text">작업 중</span><span id="codex-clock" class="agent-work-time" hidden></span></div>
         </div>
         <div class="composer-wrap">
           <button id="jump-latest" class="jump-latest" aria-label="최신 메시지로 이동" hidden><svg><use href="#i-down"/></svg><span>최신 메시지</span></button>
@@ -88,6 +88,8 @@
               <div class="dictation-actions"><button id="dictation-cancel" type="button" class="secondary-button">취소</button><button id="dictation-done" type="button" class="primary-button">완료</button></div>
             </section>
             <div id="draft-context" class="draft-context" hidden aria-label="첨부와 대화 컨텍스트"></div>
+            <section id="chat-queue" class="chat-queue" hidden><div class="chat-queue-header"><strong id="chat-queue-title"></strong><button id="chat-queue-run" type="button" class="secondary-button" hidden>대기열 실행</button></div><div id="chat-queue-list" class="chat-queue-list"></div></section>
+            <button id="queue-steer-now" type="button" class="secondary-button queue-steer-now" hidden>지금 Codex에게 추가 지시</button>
             <textarea id="prompt" rows="1" aria-controls="autocomplete" aria-expanded="false" aria-autocomplete="list" aria-label="Codex에게 요청" placeholder="Codex에게 물어보기" maxlength="50000"></textarea>
             <div id="autocomplete" class="autocomplete" role="listbox" aria-label="자동 완성" hidden></div>
             <div class="composer-bottom">

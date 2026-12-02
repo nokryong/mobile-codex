@@ -6,6 +6,7 @@
   const $ = id => document.getElementById(id), C = window.UiCore;
   const pending = new Map(), requestQueue = new Map();
   let agentUi = null;
+  let queueSignature='', queueSteerNow=false, queueRequest=null, codexClockReceivedAt=0;
   let liveUi = null;
   let reportsUi = null;
   let terminalState = {id:'', revision:-1, running:false, stopping:false}, terminalSending = false;
@@ -339,14 +340,57 @@
       : enabled ? t('Fast 모드 켜짐 · 사용량·요금이 더 높을 수 있습니다.') : t('Fast 모드 켜기 · 사용량·요금이 더 높을 수 있습니다.');
     control.title = title; control.setAttribute('aria-label', title);
   }
+  const queueScope=()=>({expectedThreadId:state.threadId||'',workspaceKey:state.workspace?.key||''});
+  const groupBusy=()=>!!state.busy && !!state.agentRun;
+  function queueHasContext() {return !!(draftContext.attachments.length||draftContext.skills.length||draftContext.mentions.length||draftContext.consultPro);}
+  function renderChatQueue() {
+    const rows=Array.isArray(state.queuedMessages)?state.queuedMessages:[];
+    const host=$('chat-queue'), list=$('chat-queue-list'), header=$('chat-queue-title'), run=$('chat-queue-run');
+    host.hidden=!rows.length;
+    header.textContent=t('대기 메시지 {count}건',{count:rows.length})+(rows.length&&!state.queueArmed?' · '+t('자동 전송 일시 중지'):'');
+    run.hidden=!rows.length||!!state.busy||!!state.proBusy;
+    run.disabled=rows[0]?.status!=='queued'||!!sending;
+    run.textContent=t('대기열 실행');
+    const key=JSON.stringify([state.threadId,state.workspace?.key,rows,L.language()]);
+    if(key===queueSignature)return;
+    queueSignature=key;list.replaceChildren();
+    for(const row of rows){
+      const item=node('div',null,'chat-queue-row');
+      const content=node('span',row.text||'','chat-queue-text');content.title=row.text||'';
+      const uncertain=row.status!=='queued';
+      if(uncertain)content.append(node('small',t('전송 여부 확인 필요'),'chat-queue-uncertain'));
+      const copy=button(t('복사'),()=>copyText(row.text||'',copy),'secondary-button');
+      const remove=button(t('제거'),async()=>{
+        if(uncertain&&!confirm(t('이미 전송되었을 수 있습니다. 대기 기록만 제거할까요?')))return;
+        const scope=queueScope();
+        if(key!==queueSignature)return;
+        await call('chat.queue.remove',{...scope,id:row.id});
+      },'secondary-button');
+      item.append(content,copy,remove);list.append(item);
+    }
+  }
+  function formatWorkClock(ms) {
+    const sec=Math.max(0,Math.floor((Number(ms)||0)/1000));
+    return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+  }
+  function updateCodexClock() {
+    const host=$('codex-clock'),clock=state.codexClock;
+    host.hidden=!clock||!state.busy;
+    if(!host.hidden)host.textContent=t('경과 시간 {time}',{time:formatWorkClock(Number(clock.ms)+(clock.running?Math.max(0,performance.now()-codexClockReceivedAt):0))});
+  }
   function updateSend() {
     $('voice-input').disabled = !draftScope || voiceStarting || voiceActive || !!sending || !!liveUi?.active();
     liveUi?.update();
     $('voice-input').setAttribute('aria-busy', String(voiceStarting || voiceActive));
     $('send').disabled = ((!$('prompt').value.trim() && !(draftContext.attachments || []).length) || !!sending || voiceStarting || voiceActive || (state.workspace?.selected && state.workspace.available === false));
-    const steering = state.busy && !!state.turnId;
-    $('send').setAttribute('aria-label', steering ? t('진행 중인 작업에 추가 지시') : t('메시지 보내기'));
-    $('send').title = steering ? t('추가 지시') : t('보내기'); $('composer-attach').disabled = !!sending; updateFastButton();
+    const queued=groupBusy(), steering=state.busy && !!state.turnId && !queued;
+    const immediate=$('queue-steer-now');
+    immediate.hidden=!queued||!state.turnId||!state.agentRun?.active?.includes('codex');
+    immediate.disabled=!!sending||!$('prompt').value.trim()||voiceStarting||voiceActive;
+    immediate.textContent=t('지금 Codex에게 추가 지시');
+    $('send').setAttribute('aria-label',queued?t('메시지를 대기열에 추가'):steering?t('진행 중인 작업에 추가 지시'):t('메시지 보내기'));
+    $('send').title=queued?t('대기열에 추가'):steering?t('추가 지시'):t('보내기'); $('composer-attach').disabled=!!sending; updateFastButton();
+    renderChatQueue();
   }
   function closeComposerAddMenu(restoreFocus = true) {
     if ($('composer-add-menu').hidden) return false;
@@ -363,7 +407,7 @@
   function updateComposerExpansion() {
     const composer = $('composer');
     // Keep task controls reachable while reading messages outside the input.
-    composer.classList.toggle('composer-expanded', !!state.busy || !!state.proBusy || !$('dictation').hidden || !$('draft-context').hidden || $('model-picker').open || composer.contains(document.activeElement));
+    composer.classList.toggle('composer-expanded', !!state.busy || !!state.proBusy || !$('dictation').hidden || !$('draft-context').hidden || !$('chat-queue').hidden || $('model-picker').open || composer.contains(document.activeElement));
     sizeComposer();
   }
   function sizeComposer() {
@@ -1086,7 +1130,7 @@
     if (callers.length) label.append(node('span',t('호출: {name}',{name:callers.join(', ')}),'agent-call-source'));
     if (typeof m.workMs === 'number' && Number.isFinite(m.workMs) && m.workMs >= 0) {
       const sec=Math.floor(m.workMs/1000),time=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
-      label.append(node('span',t('작업 시간 {time}',{time}),'agent-work-time'));
+      label.append(node('span',t(m.workClock==='elapsed'?'경과 시간 {time}':'작업 시간 {time}',{time}),'agent-work-time'));
     }
     return label;
   }
@@ -1106,7 +1150,7 @@
       el.classList.toggle('agent-message', !!m.agent);
       const agentPack = agentCharacter(m.agent || 'codex');
       const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
-      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
+      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
       if (el.dataset.signature !== signature) {
         el.dataset.signature = signature;
         if (m.role === 'user') {
@@ -1129,6 +1173,7 @@
             if (m.prompt?.trim()) { const detail = node('details', null, 'pro-consultation-prompt'); detail.append(node('summary', t('Pro에게 보낸 질문')), node('pre', m.prompt, 'console')); el.append(detail); }
           } else if (m.source === 'ChatGPT Pro' || m.backend === 'chatgpt-web') el.prepend(node('span', 'ChatGPT Pro', 'message-source-badge'));
           if (grouped) el.prepend(agentSpeaker(m));
+          else if (Number.isFinite(m.workMs)) el.append(node('small',t(m.workClock==='elapsed'?'경과 시간 {time}':'작업 시간 {time}',{time:formatWorkClock(m.workMs)}),'agent-work-time'));
           if (m.agent && m.status === 'streaming' && !m.text) el.append(node('p', t('응답 중…'), 'agent-pending'));
           if (m.agent && ['error','interrupted'].includes(m.status)) el.append(node('p', m.status === 'interrupted' ? t('중단된 응답입니다.') + (m.error ? ' ' + m.error : '') : (m.error || t('답하지 못했습니다.')), 'message-transport-status'));
           if (m.images?.length) el.append(imageGallery(m.images, m.id));
@@ -1513,7 +1558,7 @@
     const changedThread = state.threadId !== next.threadId;
     const changedFileContext = fileWorkspaceScope(state) !== fileWorkspaceScope(next);
     if (changedFileContext) resetFileContext();
-    setDraftScope(next); state = historySnapshot(next, changedThread);
+    setDraftScope(next); state = historySnapshot(next, changedThread); codexClockReceivedAt=performance.now();
     state.models ||= []; state.messages ||= []; state.projects ||= []; state.accounts ||= []; state.workspace ||= {}; state.account ||= {}; state.rateLimits ||= {}; setCharacterState(state.characters);
     const logged = C.isLoggedIn(state.account), selected = state.workspace.selected;
     const name = selected ? state.workspace.name : t('일반 대화');
@@ -1538,7 +1583,7 @@
       $('activity-text').textContent = state.proBusy ? t('Pro 답변 중') : t('Codex 답변 기다리는 중');
     if (state.proBusy) $('activity-text').textContent = t('Pro 답변 중');
     if (!anyBusy) activityIcon = 'thinking';
-    drawStatusIcons();
+    drawStatusIcons(); updateCodexClock();
     $('terminal-cwd').textContent = state.cwd || '';
     if (state.terminal) renderTerminal(state.terminal);
     $('storage-status').textContent = state.directWorkspace ? t('선택한 폴더에서 셸 명령을 실행합니다.') : t('폴더의 셸 접근은 기기 파일 권한이 필요합니다. 문서 제공자 폴더는 파일 도구로 접근합니다.');
@@ -2355,19 +2400,30 @@
   on('input-confirm', () => { const r = inputResolve; inputResolve = null; const value = $('input-value').value; close('input-dialog'); if (r) r(value); });
   $('input-dialog').addEventListener('close', () => { if (inputResolve) { const r = inputResolve; inputResolve = null; r(null); } });
   on('input-value', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) $('input-confirm').click(); }, 'keydown');
+  on('chat-queue-run',()=>call('chat.queue.run',queueScope()));
+  on('queue-steer-now',()=>{queueSteerNow=true;$('composer').requestSubmit();});
+  window.setInterval(updateCodexClock,1000);
   on('composer', async () => {
+    const immediate=queueSteerNow;queueSteerNow=false;
     if (state.workspace?.selected && state.workspace.available === false) { toast(t('먼저 로컬 폴더를 연결해 주세요.')); return; }
     const value = $('prompt').value, text = value.trim();
     if ((!text && !draftContext.attachments.length) || sending || voiceStarting || voiceActive) return;
     if (!state.models.some(m => (m.model || m.id) === $('model').value)) { toast(t('모델 목록을 새로고침해 주세요.')); return; }
-    const steer = !!state.busy && !!state.turnId, expectedTurnId = state.turnId || '', expectedThreadId = state.threadId || '', workspaceKey = state.workspace?.key || '';
+    const queue=groupBusy()&&!immediate;
+    if(immediate&&(!groupBusy()||!state.turnId||!state.agentRun?.active?.includes('codex'))){toast(t('진행 중인 Codex 작업이 없습니다.'));return;}
+    if(queue&&(!text||queueHasContext())){toast(t('대기열은 텍스트 메시지만 지원합니다.'));return;}
+    const steer=!!state.busy&&!!state.turnId&&!queue, expectedTurnId=state.turnId||'',expectedThreadId=state.threadId||'',workspaceKey=state.workspace?.key||'';
+    const queueKey=JSON.stringify([expectedThreadId,workspaceKey,text,$('model').value,$('effort').value,!!draftOptions.fastMode,chatIconsEnabled]);
+    if(queue&&queueRequest?.key!==queueKey)queueRequest={key:queueKey,id:window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)};
     const submitted = {value, context:JSON.parse(JSON.stringify(draftContext)), consultAccount:draftConsultAccount, scopes:new Set([draftScope])}; sending = submitted;
     closeComposerAddMenu(false);
     saveDraft(); updateSend(); scrollLatest();
     try {
-      await call(steer ? 'chat.steer' : 'chat.send', {text, expectedTurnId, expectedThreadId, workspaceKey, model:$('model').value, effort:$('effort').value, chatIconsEnabled,
-        ...(!steer ? {fastMode:!!fastTier() && draftOptions.fastMode === true} : {}),
-        attachments:submitted.context.attachments.map(x => x.id), skills:submitted.context.skills, mentions:submitted.context.mentions});
+      await call(queue?'chat.queue.add':steer?'chat.steer':'chat.send',{text,expectedTurnId,expectedThreadId,workspaceKey,model:$('model').value,effort:$('effort').value,chatIconsEnabled,
+        ...(queue?{queueId:queueRequest.id}:{}),...(immediate?{keepPeers:true}:{}),
+        ...(!steer?{fastMode:!!fastTier()&&draftOptions.fastMode===true}:{}),
+        attachments:submitted.context.attachments.map(x=>x.id),skills:submitted.context.skills,mentions:submitted.context.mentions});
+      if(queue)queueRequest=null;
       // Keep text typed during the request, or drafts from a different conversation.
       if (submitted.scopes.has(draftScope) && $('prompt').value === value) {
         $('prompt').value = '';
