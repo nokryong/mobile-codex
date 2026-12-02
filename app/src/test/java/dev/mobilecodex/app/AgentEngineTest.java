@@ -233,6 +233,73 @@ public class AgentEngineTest {
         String id=((Map<String,String>)f.get(engine)).values().iterator().next();
         notify("turn/completed",obj("threadId","remote-1","turn",obj("id",id,"status",status)));
     }
+
+    private JSONObject queued(String id,String text)throws Exception{
+        JSONObject state=call("state",obj());
+        return obj("queueId",id,"text",text,"model","gpt-test","expectedThreadId",state.getString("threadId"),"workspaceKey","");
+    }
+    @Test public void queuedMessagesRunInOrderAndDuplicateReceiptsNeverReplay()throws Exception{
+        beginGroup("@claude initial");
+        JSONObject first=queued("queue-first","@gemini first queued");
+        JSONObject second=queued("queue-second","@claude second queued");
+        call("chat.queue.add",first);
+        call("chat.queue.add",first);
+        call("chat.queue.add",second);
+        assertEquals(2,call("state",obj()).getJSONArray("queuedMessages").length());
+        assertEquals(1,launches().size());
+        agentEvent("claude","final",obj("text","done","sessionId","c"));
+        waitFor(()->launches().size()==2);
+        assertEquals("gemini",launches().get(1).getString("memberId"));
+        call("chat.queue.add",first);
+        assertEquals(1,call("state",obj()).getJSONArray("queuedMessages").length());
+        agentEvent("gemini","final",obj("text","done","sessionId","g"));
+        waitFor(()->launches().size()==3);
+        assertEquals("claude",launches().get(2).getString("memberId"));
+        agentEvent("claude","final",obj("text","done","sessionId","c"));
+        assertEquals(0,call("state",obj()).getJSONArray("queuedMessages").length());
+        call("chat.queue.add",second);
+        assertEquals(3,launches().size());
+        assertEquals(0,call("state",obj()).getJSONArray("queuedMessages").length());
+    }
+    @Test public void queuePausesOnFailureAndRejectsStaleScopeOrAttachments()throws Exception{
+        beginGroup("@claude initial");
+        JSONObject request=queued("queue-failure","@gemini next");
+        JSONObject stale=new JSONObject(request.toString()).put("expectedThreadId","other");
+        fails(()->call("chat.queue.add",stale));
+        JSONObject attachment=new JSONObject(request.toString()).put("attachments",array("file"));
+        fails(()->call("chat.queue.add",attachment));
+        call("chat.queue.add",request);
+        agentEvent("claude","error",obj("message","CLI failed"));
+        JSONObject paused=call("state",obj());
+        assertFalse(paused.getBoolean("queueArmed"));
+        assertEquals(1,paused.getJSONArray("queuedMessages").length());
+        assertEquals(1,launches().size());
+        call("chat.queue.run",obj("expectedThreadId",paused.getString("threadId"),"workspaceKey",""));
+        waitFor(()->launches().size()==2);
+        assertEquals("gemini",launches().get(1).getString("memberId"));
+    }
+    @Test public void explicitCodexSteeringPreservesPeerTurnsAndRecordsInvocations()throws Exception{
+        beginGroup("question");
+        JSONObject state=call("state",obj());
+        assertEquals(3,state.getJSONObject("agentRun").getJSONObject("clocks").length());
+        assertEquals(3,state.getJSONArray("invocations").length());
+        JSONObject args=obj("text","@codex refine","expectedThreadId",state.getString("threadId"),
+            "expectedTurnId",state.getString("turnId"),"workspaceKey","","keepPeers",true);
+        fails(()->call("chat.steer",new JSONObject(args.toString()).put("text","@gemini refine")));
+        call("chat.steer",args);
+        assertEquals(3,call("state",obj()).getJSONObject("agentRun").getJSONArray("active").length());
+        assertFalse(agentCalls.stream().anyMatch(c->"agents.stop".equals(c.optString("action"))));
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","steered-codex","text","done")));
+        completeCodex("completed");
+        agentEvent("claude","final",obj("text","done","sessionId","c"));
+        agentEvent("gemini","final",obj("text","done","sessionId","g"));
+        JSONArray rows=call("state",obj()).getJSONArray("invocations");
+        assertEquals(3,rows.length());
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);assertEquals("completed",row.getString("status"));assertTrue(row.getLong("workMs")>=0);
+        }
+    }
+
     @Test public void steeringStopsOtherParticipantsAndPendingFollowUps()throws Exception{
         beginGroup("질문");
         agentEvent("gemini","final",obj("text","참고할 의견 @codex 이어서 검토","sessionId","g"));

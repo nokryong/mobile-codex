@@ -390,7 +390,7 @@
     immediate.textContent=t('지금 Codex에게 추가 지시');
     $('send').setAttribute('aria-label',queued?t('메시지를 대기열에 추가'):steering?t('진행 중인 작업에 추가 지시'):t('메시지 보내기'));
     $('send').title=queued?t('대기열에 추가'):steering?t('추가 지시'):t('보내기'); $('composer-attach').disabled=!!sending; updateFastButton();
-    renderChatQueue();
+    renderChatQueue(); updateComposerExpansion();
   }
   function closeComposerAddMenu(restoreFocus = true) {
     if ($('composer-add-menu').hidden) return false;
@@ -2409,11 +2409,12 @@
     const value = $('prompt').value, text = value.trim();
     if ((!text && !draftContext.attachments.length) || sending || voiceStarting || voiceActive) return;
     if (!state.models.some(m => (m.model || m.id) === $('model').value)) { toast(t('모델 목록을 새로고침해 주세요.')); return; }
-    const queue=groupBusy()&&!immediate;
+    const queueKey=JSON.stringify([state.threadId||'',state.workspace?.key||'',text,$('model').value,$('effort').value,!!draftOptions.fastMode,chatIconsEnabled]);
+    const retryQueue=queueRequest?.key===queueKey;
+    const queue=(groupBusy()||retryQueue)&&!immediate;
     if(immediate&&(!groupBusy()||!state.turnId||!state.agentRun?.active?.includes('codex'))){toast(t('진행 중인 Codex 작업이 없습니다.'));return;}
     if(queue&&(!text||queueHasContext())){toast(t('대기열은 텍스트 메시지만 지원합니다.'));return;}
     const steer=!!state.busy&&!!state.turnId&&!queue, expectedTurnId=state.turnId||'',expectedThreadId=state.threadId||'',workspaceKey=state.workspace?.key||'';
-    const queueKey=JSON.stringify([expectedThreadId,workspaceKey,text,$('model').value,$('effort').value,!!draftOptions.fastMode,chatIconsEnabled]);
     if(queue&&queueRequest?.key!==queueKey)queueRequest={key:queueKey,id:window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)};
     const submitted = {value, context:JSON.parse(JSON.stringify(draftContext)), consultAccount:draftConsultAccount, scopes:new Set([draftScope])}; sending = submitted;
     closeComposerAddMenu(false);
@@ -2438,6 +2439,11 @@
       }
       if (submitted.context.consultPro && submitted.scopes.has(draftScope) && draftConsultAccount === submitted.consultAccount) { draftContext.consultPro = false; renderDraftContext(); }
       saveDraft();
+    } catch(error) {
+      // A definite rejection after the group finished leaves a normal draft.
+      // Other errors keep the receipt key for a safe explicit retry.
+      if(queue&&String(error.message).includes(t('그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요.')))queueRequest=null;
+      throw error;
     } finally { sending = null; sizeComposer(); }
   }, 'submit');
   // Physical keyboards: Ctrl/Cmd+Enter sends, Enter remains useful on touch keyboards.

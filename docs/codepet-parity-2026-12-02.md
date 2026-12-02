@@ -34,3 +34,11 @@ Implement equivalent behavior rather than copying Electron code or bypassing And
 | Classic emote size (84f0ecb) | Verify existing Mobile optimizer/output against new pack; reduce size without altering custom user assets. |
 
 Windows-specific app/desktop repair, Electron-only renderer management and macOS-specific setup aren't direct mobile ports. Grok removal doesn't apply (not a Mobile provider).
+
+## Phase 3 — chat and agent execution
+
+- Added a durable, text-only, per-thread FIFO for user messages during a group run (20 pending messages, 100 recent enqueue receipts). Queued messages launch after a successful entire group batch, only with the original account, workspace, permissions and participant configuration. Stop/failure/runtime restart or a changed scope pauses the queue; an ambiguous dispatch is retained as uncertain and is never retried automatically. Explicitly resume or remove/copy records in the composer. Existing attachments, skills and project mentions still use the ordinary send path.
+- Added an explicit Codex-only immediate steering control that preserves the other active peers. Existing native `chat.steer` behavior remains compatible unless `keepPeers:true` is requested. Claude/Gemini runtimes do not expose a proven in-flight steering API here; their messages use the queue, not an invented steering capability.
+- Added live per-participant timers, Codex turn elapsed time, and up to 200 durable recent invocation records per conversation. Codex is grouped by its saved account profile; Claude/Gemini are grouped by provider because the current CLI bridge exposes one connected profile per provider, not independent stable account identities. Invited agent working duration excludes approval/writer waits; Codex displays elapsed turn duration including waits.
+- No automatic account switch or quota-triggered delegation is introduced. Cross-provider automatic handoff remains unimplemented: quota/failure receipt and explicit permission/side-effect validation would be required. Desktop per-recipient queue/steering is approximated by mobile's entire-group FIFO, not claimed as identical.
+- Added native regression cases and DOM tests; full Android/Node/Playwright runs are required before final merge.

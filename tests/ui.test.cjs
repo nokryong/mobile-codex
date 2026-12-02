@@ -1855,3 +1855,27 @@ test('markdown table supports optional edges, alignment and inline code pipes',a
  assert.equal(table.querySelector('td code').textContent,'x|y');
  assert.equal(table.querySelectorAll('th')[1].style.textAlign,'right');
 });
+
+test('group composer queues by default and displays pending rows without cancelling peers',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,busy:true,turnId:'turn-test',agentRun:{active:['codex','claude'],states:{codex:'responding',claude:'working'},queue:[]},queuedMessages:[{id:'q-test',text:'waiting draft',status:'queued'}],queueArmed:true});
+ d.getElementById('prompt').value='@claude next';
+ d.getElementById('prompt').dispatchEvent(new w.Event('input'));
+ assert.equal(d.getElementById('chat-queue').hidden,false);
+ assert.match(d.getElementById('chat-queue-list').textContent,/waiting draft/);
+ assert.equal(d.getElementById('queue-steer-now').hidden,false);
+ d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
+ const queued=calls.filter(c=>c.action==='chat.queue.add').at(-1);
+ assert.equal(queued.args.text,'@claude next');
+ assert.ok(queued.args.queueId);assert.equal(queued.args.expectedThreadId,'t');
+ assert.equal(calls.some(c=>c.action==='chat.steer'||c.action==='chat.send'),false);
+});
+test('queue view blocks uncertain delivery and can explicitly resume a paused queue',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,queuedMessages:[{id:'q-unknown',text:'uncertain',status:'uncertain'}],queueArmed:false});
+ assert.equal(d.getElementById('chat-queue-run').disabled,true);
+ w.mobileCodexEvent('state',{...snapshot,queuedMessages:[{id:'q-ready',text:'ready',status:'queued'}],queueArmed:false});
+ assert.equal(d.getElementById('chat-queue-run').disabled,false);
+ d.getElementById('chat-queue-run').click();await tick();
+ assert.equal(calls.filter(c=>c.action==='chat.queue.run').at(-1).args.expectedThreadId,'t');
+});

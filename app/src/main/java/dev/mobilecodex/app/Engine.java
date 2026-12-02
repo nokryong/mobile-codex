@@ -883,7 +883,7 @@ public final class Engine {
                         args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro")); reply.complete(obj("ok", true), null); }
                     case "chat.queue.add" -> { queueChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.remove" -> { removeQueuedChat(args); reply.complete(snapshot(), null); }
-                    case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId, true); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
+                    case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
                     case "chat.history" -> reply.complete(history(args), null);
                     case "chat.pro.prepare" -> reply.complete(preparePro(args), null);
                     case "chat.pro.complete" -> reply.complete(completePro(args), null);
@@ -1657,7 +1657,6 @@ public final class Engine {
     }
     private void queueChat(JSONObject args) throws Exception {
         requireQueueScope(args);
-        if (!groupRunning(threadId)) throw new IOException(t("그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요."));
         String text=args.optString("text").trim(), model=args.optString("model").trim();
         if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new IOException(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
         if (args.optBoolean("consultPro")) throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
@@ -1667,6 +1666,20 @@ public final class Engine {
         }
         String id=args.optString("queueId");
         if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new IOException(t("잘못된 대기열 요청입니다."));
+        // A bounded durable receipt remains even after delivery or removal.
+        // A bridge timeout must not create a second queued turn on retry.
+        String fingerprint=UUID.nameUUIDFromBytes(obj("text",text,"model",model,"effort",args.optString("effort"),
+            "fastMode",args.optBoolean("fastMode"),"chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled))
+            .toString().getBytes(StandardCharsets.UTF_8)).toString();
+        JSONArray receipts=active.optJSONArray("queueReceipts");
+        if(receipts!=null)for(int i=0;i<receipts.length();i++){
+            JSONObject receipt=receipts.optJSONObject(i);
+            if(receipt!=null&&id.equals(receipt.optString("id"))){
+                if(!fingerprint.equals(receipt.optString("fingerprint")))throw new IOException(t("잘못된 대기열 요청입니다."));
+                return;
+            }
+        }
+        if (!groupRunning(threadId)) throw new IOException(t("그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요."));
         JSONArray next=new JSONArray(queuedChats(active).toString());
         for(int i=0;i<next.length();i++) {
             JSONObject old=next.getJSONObject(i);
@@ -1680,7 +1693,13 @@ public final class Engine {
             "chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled),"createdAt",System.currentTimeMillis(),"status","queued",
             "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
             "approvalMode",approvalMode,"participants",agentsView().toString()));
-        saveQueue(active,next); armedChatQueues.add(threadId); publish();
+        JSONArray nextReceipts=new JSONArray();
+        if(receipts!=null)for(int i=Math.max(0,receipts.length()-99);i<receipts.length();i++)nextReceipts.put(receipts.opt(i));
+        nextReceipts.put(obj("id",id,"fingerprint",fingerprint));
+        active.put("queueReceipts",nextReceipts);
+        try{saveQueue(active,next);}
+        catch(Exception e){if(receipts==null)active.remove("queueReceipts");else active.put("queueReceipts",receipts);throw e;}
+        armedChatQueues.add(threadId); publish();
     }
     private void removeQueuedChat(JSONObject args) throws Exception {
         requireQueueScope(args);
@@ -1689,7 +1708,7 @@ public final class Engine {
         if(!found)throw new IOException(t("대기 메시지를 찾을 수 없습니다."));
         saveQueue(active,next); if(next.length()==0)armedChatQueues.remove(threadId); publish();
     }
-    private void dispatchQueuedChat(String local, boolean manual) throws Exception {
+    private void dispatchQueuedChat(String local) throws Exception {
         if(!armedChatQueues.contains(local))return;
         if(active==null||!local.equals(threadId)||!local.equals(active.optString("id"))) { armedChatQueues.remove(local); return; }
         ensureEngineIdle();
@@ -1709,7 +1728,7 @@ public final class Engine {
         saveQueue(active,dispatching); publish();
         String id=first.optString("id");
         try {
-            setChatIconsEnabled(first.optBoolean("chatIconsEnabled",chatIconsEnabled));
+            // Respect the latest explicit UI preference, not a stale icon setting.
             send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false);
             JSONObject owner=session(local);
             if(owner==null)throw new IOException(t("대화를 찾을 수 없습니다."));
@@ -1726,7 +1745,7 @@ public final class Engine {
     }
     private void drainQueuedChat(String local) {
         if(!armedChatQueues.contains(local))return;
-        try { dispatchQueuedChat(local,false); }
+        try { dispatchQueuedChat(local); }
         catch(Exception e) {
             armedChatQueues.remove(local); publish();
             error("chat.send",obj("threadId",local,"message",unwrap(e).getMessage()),e);
