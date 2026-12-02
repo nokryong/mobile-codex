@@ -50,7 +50,7 @@ function start(p) {
     if(final.length>1000000)throw new Error('응답이 1,000,000자 제한을 초과했습니다.');
     if(!result.sessionId)throw new Error('공급자가 세션 ID를 반환하지 않았습니다.');
     send('final',{text:final,sessionId:result.sessionId});
-  })().catch(error=>send('error',{message:String(error?.message||error).slice(0,1000),interrupted:signal.aborted}))
+  })().catch(error=>send('error',{message:String(error?.message||error).slice(0,1000),interrupted:signal.aborted,terminationConfirmed:error?.terminationConfirmed===true}))
     .finally(()=>runs.delete(runId));
   return {ok:true};
 }
