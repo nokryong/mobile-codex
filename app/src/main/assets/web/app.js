@@ -2235,7 +2235,7 @@
         if(id!=='local')card.append(settingsField(t('기본 추론 강도'),effort));
         if(id==='codex')card.append(settingsField(t('기본 Fast 모드'),fast));
         const save=button(t('기본값 저장'),async()=>{
-          await call('settings.provider.save',{provider:id,name:name.value,alias:alias.value,model:model.value,effort:id==='local'?'':effort.value,fastMode:id==='codex'&&fast.checked&&!fast.disabled});
+          await call('settings.provider.save',{provider:id,name:name.value,alias:alias.value,model:model.value,effort:id==='local'?'':effort.value,fastMode:id==='codex'&&fast.checked});
           toast(t('새 대화의 기본값을 저장했습니다.'));
         },'secondary-button');
         save.dataset.providerSave=id;card.append(save);host.append(card);
@@ -2818,6 +2818,7 @@
   on('peer-instructions-reload',()=>loadPeerInstructions($('peer-instructions-provider').value));
   on('peer-instructions-provider',()=>loadPeerInstructions($('peer-instructions-provider').value),'change');
   on('peer-instructions-save',savePeerInstructions);
+  on('provider-model-refresh',()=>agentUi?.refreshProviders(true));
   on('local-model-discover',async()=>{
     const baseUrl=$('local-model-url').value.trim();const result=await call('agents.local.models',{baseUrl});
     if($('local-model-url').value.trim()!==baseUrl)return;

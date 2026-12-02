@@ -2207,9 +2207,11 @@ public final class Engine {
         if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
         JSONObject defaults=providerSettings.preference("codex");
         if(active==null){
-            if(model.isBlank())model=defaults.optString("model");
-            if(effort.isBlank())effort=defaults.optString("effort");
-            if(fastMode==null&&defaults.optBoolean("fastMode"))fastMode=true;
+            if(model.isBlank()){
+                model=defaults.optString("model");
+                if(effort.isBlank())effort=defaults.optString("effort");
+                if(fastMode==null&&defaults.optBoolean("fastMode"))fastMode=true;
+            }
             AgentGroup.validateAliases(obj("codexAlias",defaults.optString("alias"),"agents",draftAgents));
         }
         String actualModel = resolvedModel(model);
@@ -3117,6 +3119,7 @@ public final class Engine {
             if(id.equals("local")&&!mode.isEmpty()&&!mode.equals("chat"))throw new IOException(t("로컬 모델은 대화 전용입니다."));
             if (!mode.isEmpty() && !AgentGroup.MODES.contains(mode)) throw new IOException(t("잘못된 권한입니다."));
             String approval = change.optString("approvalMode", "ask");
+            if(id.equals("local")&&!approval.equals("ask"))throw new IOException(t("로컬 모델은 대화 전용입니다."));
             if (!Set.of("ask", "allow-all", "auto-review").contains(approval) || ("auto-review".equals(approval) && !id.equals("claude")))
                 throw new IOException(t("이 에이전트가 지원하지 않는 승인 방식입니다."));
             JSONObject agent = null;

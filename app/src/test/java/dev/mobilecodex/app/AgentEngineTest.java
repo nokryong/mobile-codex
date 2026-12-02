@@ -27,6 +27,7 @@ public class AgentEngineTest {
         context.getSharedPreferences("projects",0).edit().clear().commit();
         context.getSharedPreferences("workspace",0).edit().clear().commit();
         context.getSharedPreferences("settings",0).edit().clear().commit();
+        context.getSharedPreferences("provider-defaults-v1",0).edit().clear().commit();
         engine=new Engine(context);engine.setTestTransport((m,p)->{throw new AssertionError("Unexpected RPC: "+m);});
     }
     @After public void teardown() throws Exception {
@@ -333,6 +334,23 @@ public class AgentEngineTest {
         assertFalse(input.contains("later original question"));
         notify("turn/completed",obj("threadId","remote-fork","turn",obj("id","fork-turn","status","completed")));
         call("chat.resume",obj("id",source));assertEquals(3,call("state",obj()).getJSONArray("messages").length());
+    }
+
+
+    @Test public void localModelUsesRegisteredProfileAndCannotRunToolsOrAutomaticallyCallCodex()throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        JSONObject saved=call("settings.local.add",obj("baseUrl","http://127.0.0.1:11434/v1","model","local-test"));
+        String key=saved.getJSONArray("localModels").getJSONObject(0).getString("key");
+        fails(()->call("chat.agents.set",obj("agents",array(obj("id","local","model",key,"mode","write")))));
+        call("chat.agents.set",obj("agents",array(obj("id","local","model",key,"mode","chat"))));
+        call("chat.send",obj("text","@local local question","model","gpt-test"));
+        JSONObject run=launch("local");assertEquals("local",run.getString("provider"));
+        assertEquals("local-test",run.getJSONObject("localProfile").getString("model"));
+        assertTrue(run.getString("prompt").contains("local question"));
+        assertTrue(leases().isEmpty());assertEquals(0,turns().size());
+        agentEvent("local","final",obj("text","@codex this is just text","sessionId",""));
+        assertEquals(0,turns().size());assertFalse(call("state",obj()).getBoolean("busy"));
+        assertEquals("local",agentMessage(call("state",obj()),"local").getString("agent"));
     }
 
     @Test public void steeringStopsOtherParticipantsAndPendingFollowUps()throws Exception{

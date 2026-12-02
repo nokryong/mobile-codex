@@ -1904,3 +1904,29 @@ test('native hunk controls use opaque tokens and distinguish stage from revert',
  assert.ok(d.querySelector('[data-hunk-action="revert"]'));d.querySelector('[data-hunk-action="stage"]').click();await tick();
  const request=calls.find(c=>c.action==='changes.hunk.apply');assert.equal(request.args.token,'hunk-token');assert.equal(request.args.action,'stage');assert.equal(request.args.workspaceKey,'p');assert.equal(request.args.patch,undefined);
 });
+
+test('declarative widget schema and fixed arithmetic reject script and invalid references',()=>{
+ const spec={kind:'calculator',title:'Cost',inputs:[{id:'x',label:'Quantity',min:0,max:100,step:1,value:2}],outputs:[{label:'Total',expr:['*',['ref','x'],5]}]};
+ assert.ok(C.parseMobileWidget(JSON.stringify(spec)));assert.equal(C.mobileWidgetValue(spec.outputs[0].expr,{x:7}),35);
+ assert.equal(C.mobileWidgetValue(['/',1,0],{}),null);assert.equal(C.mobileWidgetValue(['constructor',1,2],{}),null);
+ assert.equal(C.parseMobileWidget(JSON.stringify({...spec,script:'alert(1)'})),null);
+ assert.equal(C.parseMobileWidget(JSON.stringify({...spec,outputs:[{label:'bad',expr:['ref','unknown']}]})),null);
+});
+test('completed mobile widgets are interactive and streaming or disabled widgets remain literal code',async()=>{
+ const {w,snapshot}=setup();await tick();const d=w.document;
+ const spec={kind:'calculator',title:'Cost',inputs:[{id:'x',label:'Quantity',min:0,max:100,step:1,value:2}],outputs:[{label:'Total',expr:['*',['ref','x'],5]}]};
+ const fence=String.fromCharCode(96).repeat(3);const message={id:'widget',role:'assistant',text:fence+'mobile-widget\n'+JSON.stringify(spec)+'\n'+fence};
+ w.mobileCodexEvent('state',{...snapshot,busy:true,widgetsEnabled:true,messages:[{...message,status:'streaming'}]});assert.equal(d.querySelector('.mobile-widget'),null);
+ w.mobileCodexEvent('state',{...snapshot,widgetsEnabled:true,messages:[message]});const slider=d.querySelector('.mobile-widget input[type=range]');assert.ok(slider);
+ slider.value='7';slider.dispatchEvent(new w.Event('input'));assert.equal(d.querySelector('.mobile-widget-result output').textContent,'35');
+ w.mobileCodexEvent('state',{...snapshot,widgetsEnabled:false,messages:[message]});assert.equal(d.querySelector('.mobile-widget'),null);assert.ok(d.querySelector('.code-card'));
+});
+test('new-chat model defaults are independent of existing session settings',async()=>{
+ const {w,snapshot}=setup();await tick();const d=w.document;
+ const models=[{id:'old',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'low'}]},{id:'new',supportedReasoningEfforts:[{reasoningEffort:'high'}]}];
+ const defaults={codex:{model:'new',effort:'high',fastMode:false}};
+ w.mobileCodexEvent('state',{...snapshot,threadId:'',models,providerDefaults:defaults});
+ assert.equal(d.getElementById('model').value,'new');assert.equal(d.getElementById('effort').value,'high');
+ w.mobileCodexEvent('state',{...snapshot,threadId:'old-chat',models,sessionModel:'old',sessionEffort:'low',providerDefaults:defaults});
+ assert.equal(d.getElementById('model').value,'old');assert.equal(d.getElementById('effort').value,'low');
+});
