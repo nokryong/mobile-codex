@@ -137,3 +137,8 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .git-hunk { margin:8px 0; border:1px solid var(--divider); border-radius:8px; padding:6px; }
 .git-hunk-actions { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
 .git-hunk-actions button[aria-pressed="true"] { font-weight:600; border-color:currentColor; }
+
+.provider-default-card { display:grid; gap:8px; margin-bottom:10px; }
+.provider-default-card .option-field { min-width:0; }
+.provider-default-card input:not([type=checkbox]),.provider-default-card select { width:100%; min-width:0; }
+.agent-avatar[data-agent=local] { background:var(--fill-2);color:var(--text); }

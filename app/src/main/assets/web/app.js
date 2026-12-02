@@ -247,7 +247,7 @@
   }
   function contextScope(scope = draftScope) { return scope ? scope + ':context' : ''; }
   function optionsScope(scope = draftScope) { return scope ? scope + ':options' : ''; }
-  function restoreOptions(scope) { try { const value = JSON.parse(localStorage.getItem(optionsScope(scope)) || '{}'); if (value.model === LEGACY_PRO_MODEL) { value.model = ''; value.effort = ''; localStorage.setItem(optionsScope(scope), JSON.stringify(value)); } return {model:value.model || '', effort:value.effort || '', fastMode:typeof value.fastMode === 'boolean' ? value.fastMode : undefined}; } catch { return {model:'', effort:''}; } }
+  function restoreOptions(scope,next=state) { try { const saved=localStorage.getItem(optionsScope(scope)); if(saved===null){const preferred=next.threadId?{model:next.sessionModel||'',effort:next.sessionEffort||'',fastMode:next.fastMode===true}:next.providerDefaults?.codex||{};return {model:preferred.model||'',effort:preferred.effort||'',fastMode:preferred.fastMode===true};} const value = JSON.parse(saved); if (value.model === LEGACY_PRO_MODEL) { value.model = ''; value.effort = ''; localStorage.setItem(optionsScope(scope), JSON.stringify(value)); } return {model:value.model || '', effort:value.effort || '', fastMode:typeof value.fastMode === 'boolean' ? value.fastMode : undefined}; } catch { return {model:'', effort:''}; } }
   function consultAccountScope(snapshot = state) { return (snapshot.accounts || []).find(account => account.active)?.key || snapshot.account?.id || snapshot.account?.email || accountScope(snapshot.account); }
   function consultScope(scope = draftScope, account = draftConsultAccount) { return contextScope(scope) + ':consult-pro:' + JSON.stringify(account); }
   function saveOptions() { if (!draftScope) return; draftOptions = {model:$('model').value, effort:$('effort').value, fastMode:draftOptions.fastMode === true}; try { localStorage.setItem(optionsScope(), JSON.stringify(draftOptions)); } catch {} }
@@ -314,7 +314,7 @@
     draftScope = scope; draftConsultAccount = consultAccount; hideAutocomplete(); closeComposerAddMenu(false);
     if (createdBySend) { sending.scopes.add(scope); saveDraft(); saveOptions(); }
     else { try { $('prompt').value = localStorage.getItem(scope) || ''; } catch { $('prompt').value = ''; } draftContext = restoreContext(scope); renderDraftContext(); }
-    if (!createdBySend) draftOptions = restoreOptions(scope);
+    if (!createdBySend) draftOptions = restoreOptions(scope,next);
     modelKey = '';
     if (draftOptions.fastMode === undefined) draftOptions.fastMode = next.fastMode === true;
     $('model').value = [...$('model').options].some(o => o.value === draftOptions.model) ? draftOptions.model : '';
@@ -390,7 +390,7 @@
     immediate.textContent=t('지금 Codex에게 추가 지시');
     $('send').setAttribute('aria-label',queued?t('메시지를 대기열에 추가'):steering?t('진행 중인 작업에 추가 지시'):t('메시지 보내기'));
     $('send').title=queued?t('대기열에 추가'):steering?t('추가 지시'):t('보내기'); $('composer-attach').disabled=!!sending; updateFastButton();
-    renderChatQueue(); updateComposerExpansion();
+    renderChatQueue(); syncComposerExpansion();
   }
   function closeComposerAddMenu(restoreFocus = true) {
     if ($('composer-add-menu').hidden) return false;
@@ -404,11 +404,11 @@
     (last ? choices.at(-1) : choices[0])?.focus();
   }
   function scrollLatest() { following = true; $('chat-scroll').scrollTop = $('chat-scroll').scrollHeight; historyView.top = $('chat-scroll').scrollTop; $('jump-latest').hidden = true; }
-  function updateComposerExpansion() {
+  function updateComposerExpansion() { syncComposerExpansion(); sizeComposer(); }
+  function syncComposerExpansion() {
     const composer = $('composer');
     // Keep task controls reachable while reading messages outside the input.
     composer.classList.toggle('composer-expanded', !!state.busy || !!state.proBusy || !$('dictation').hidden || !$('draft-context').hidden || !$('chat-queue').hidden || $('model-picker').open || composer.contains(document.activeElement));
-    sizeComposer();
   }
   function sizeComposer() {
     const field = $('prompt'), cap = Math.max(60, Math.min(160, window.innerHeight * .24));
@@ -1118,6 +1118,7 @@
   }
   function agentAvatar(id, name, explicit) {
     const pack = agentCharacter(id, explicit), folder = C.characterFolder(id) || 'gpt';
+    if(id==='local'&&!(pack?.id&&!pack.character&&pack.id!=='builtin')){const letter=node('span',name.slice(0,1),'agent-avatar');letter.dataset.agent=id;letter.setAttribute('aria-hidden','true');return letter;}
     const avatar = node('span', null, 'agent-avatar agent-avatar-art');
     avatar.dataset.agent = id; avatar.dataset.character = folder; avatar.setAttribute('aria-hidden', 'true');
     const custom = pack?.id && pack.id !== 'builtin' && !pack.character;
@@ -1131,10 +1132,10 @@
     avatar.append(image); return avatar;
   }
   function agentSpeaker(m) {
-    const name = m.agent ? (m.agentName || m.agent) : 'Codex', label = node('div', null, 'agent-speaker');
+    const name = m.agentName || m.agent || 'Codex', label = node('div', null, 'agent-speaker');
     const avatar = agentAvatar(m.agent || 'codex', name);
     label.append(avatar, node('strong', name));
-    const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini'})[id]).filter(Boolean) : [];
+    const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'})[id]).filter(Boolean) : [];
     if (callers.length) label.append(node('span',t('호출: {name}',{name:callers.join(', ')}),'agent-call-source'));
     if (typeof m.workMs === 'number' && Number.isFinite(m.workMs) && m.workMs >= 0) {
       const sec=Math.floor(m.workMs/1000),time=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
@@ -1599,7 +1600,11 @@
     const changedThread = state.threadId !== next.threadId;
     const changedFileContext = fileWorkspaceScope(state) !== fileWorkspaceScope(next);
     if (changedFileContext) resetFileContext();
-    setDraftScope(next); state = historySnapshot(next, changedThread); codexClockReceivedAt=performance.now();
+    setDraftScope(next);
+    if(!next.threadId&&!sending&&JSON.stringify(state.providerDefaults?.codex)!==JSON.stringify(next.providerDefaults?.codex)){
+      try{if(localStorage.getItem(optionsScope())===null){draftOptions=restoreOptions(draftScope,next);modelKey='';}}catch{}
+    }
+    state = historySnapshot(next, changedThread); codexClockReceivedAt=performance.now();
     state.models ||= []; state.messages ||= []; state.projects ||= []; state.accounts ||= []; state.workspace ||= {}; state.account ||= {}; state.rateLimits ||= {}; setCharacterState(state.characters);
     const logged = C.isLoggedIn(state.account), selected = state.workspace.selected;
     const name = selected ? state.workspace.name : t('일반 대화');
@@ -1660,7 +1665,7 @@
     if (changedThread) { following = true; $('event-log').replaceChildren(); $('messages').replaceChildren(); }
     updateSend(); optionsSummary(); drawUpdates(updateState);
     drawMessages();
-    agentUi?.render();
+    agentUi?.render();renderProviderSettings();
     $('prompt').placeholder = agentUi?.grouped() ? t('모두에게 보내기 · @로 한 명만 부르기') : t('Codex에게 물어보기');
     // A request can arrive while another conversation is visible. Once the
     // selected session is restored, show only that session's pending request.
@@ -2148,6 +2153,85 @@
     }
     if (!profiles.length) target.append(node('p',t('등록된 계정이 없습니다.'),'empty-note'));
   }
+  let providerSettingsSignature='', peerInstructionRevision='', peerInstructionOriginal='', peerInstructionProvider='claude', peerInstructionLoaded=false, peerInstructionBusy=false;
+  function providerCatalog(id){
+    if(id==='codex')return (state.models||[]).filter(m=>!m.hidden&&(m.model||m.id)!==LEGACY_PRO_MODEL).map(m=>({id:m.model||m.id,label:m.displayName||m.model||m.id,efforts:(m.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort),fast:[...(m.serviceTiers||[]),...(m.additionalSpeedTiers||[])].some(x=>['fast','priority'].includes(typeof x==='string'?x:x.id))}));
+    if(id==='local')return (state.localModels||[]).map(m=>({id:m.key,label:m.label+' · '+m.model,efforts:[]}));
+    return (state.agentProviders||[]).find(p=>p.id===id)?.models||[];
+  }
+  function settingsField(label,control){const field=node('label',null,'option-field');field.append(node('span',label),control);return field;}
+  function makeSelect(choices,value){
+    const select=node('select');
+    for(const choice of choices)select.add(new Option(choice.label,choice.id));
+    if(value&&!choices.some(x=>x.id===value))select.add(new Option(value+' · '+t('목록 확인 필요'),value));
+    select.value=value||'';return select;
+  }
+  function renderProviderSettings(){
+    const host=$('provider-defaults-list'),panel=host.closest('[data-settings-panel]');
+    if(panel.hidden)return;
+    const key=JSON.stringify([state.providerDefaults,state.localModels,state.models,state.agentProviders,L.language()]);
+    if(key!==providerSettingsSignature){
+      providerSettingsSignature=key;host.replaceChildren();
+      for(const [id,title] of [['codex','Codex'],['claude','Claude Code'],['agy','Gemini / Antigravity'],['local','Local']]){
+        const pref=state.providerDefaults?.[id]||{},card=node('section',null,'devtools-card provider-default-card');
+        card.dataset.provider=id;card.append(node('strong',title));
+        const name=node('input');name.type='text';name.maxLength=40;name.value=pref.name||({codex:'Codex',claude:'Claude',agy:'Gemini',local:'Local'})[id];
+        const alias=node('input');alias.type='text';alias.maxLength=32;alias.value=pref.alias||'';alias.placeholder='my_agent';
+        const catalog=providerCatalog(id),model=makeSelect([{id:'',label:t('자동 선택')},...catalog.map(m=>({id:m.id,label:m.label||m.id}))],pref.model||'');
+        const effort=node('select'),fast=node('input');fast.type='checkbox';fast.checked=pref.fastMode===true;
+        function levels(value){
+          const chosen=catalog.find(m=>m.id===model.value),items=chosen?.efforts||[];
+          effort.replaceChildren(new Option(t('자동 선택'),''));
+          for(const e of items)effort.add(new Option(e,e));
+          if(value&&!items.includes(value))effort.add(new Option(value+' · '+t('목록 확인 필요'),value));
+          effort.value=value||'';effort.disabled=id==='local'||!items.length;
+          fast.disabled=id!=='codex'||!chosen?.fast;
+        }
+        levels(pref.effort||'');model.onchange=()=>{fast.checked=false;levels('');};
+        card.append(settingsField(t('표시 이름'),name),settingsField(t('호출명 (선택)'),alias),settingsField(t('기본 모델'),model));
+        if(id!=='local')card.append(settingsField(t('기본 추론 강도'),effort));
+        if(id==='codex')card.append(settingsField(t('기본 Fast 모드'),fast));
+        const save=button(t('기본값 저장'),async()=>{
+          await call('settings.provider.save',{provider:id,name:name.value,alias:alias.value,model:model.value,effort:id==='local'?'':effort.value,fastMode:id==='codex'&&fast.checked&&!fast.disabled});
+          toast(t('새 대화의 기본값을 저장했습니다.'));
+        },'secondary-button');
+        save.dataset.providerSave=id;card.append(save);host.append(card);
+      }
+      const rows=$('local-model-list');rows.replaceChildren();
+      for(const profile of state.localModels||[]){
+        const card=node('div',null,'recovery-item'),desc=node('div');desc.append(node('strong',profile.label),node('small',profile.model+' · '+profile.baseUrl));
+        const remove=button(t('제거'),async()=>{if(confirm(t('로컬 모델 등록을 제거할까요? 기존 대화에서 다른 모델로 자동 변경되지 않습니다.')))await call('settings.local.remove',{key:profile.key});});
+        remove.dataset.providerSave='local';card.append(desc,remove);rows.append(card);
+      }
+      if(!rows.childElementCount)rows.append(node('p',t('등록된 로컬 모델이 없습니다.'),'muted'));
+    }
+    $('widget-enabled').checked=state.widgetsEnabled!==false;
+    const busy=projectWorkBusy();
+    panel.querySelectorAll('[data-provider-save]').forEach(b=>b.disabled=busy);
+    $('widget-enabled').disabled=busy;
+  }
+  async function loadPeerInstructions(provider=peerInstructionProvider){
+    if(peerInstructionBusy)return;
+    if(peerInstructionLoaded&&$('peer-instructions-editor').value!==peerInstructionOriginal&&!confirm(t('저장하지 않은 지침을 다시 불러올까요?'))){$('peer-instructions-provider').value=peerInstructionProvider;return;}
+    peerInstructionBusy=true;peerInstructionLoaded=false;peerInstructionProvider=provider;
+    const editor=$('peer-instructions-editor');editor.disabled=true;$('peer-instructions-save').disabled=true;
+    $('peer-instructions-provider').disabled=true;
+    $('peer-instructions-status').textContent=t('지침을 불러오는 중…');
+    try{const result=await call('instructions.provider.read',{provider});
+      peerInstructionRevision=result.revision;peerInstructionOriginal=result.content||'';editor.value=peerInstructionOriginal;peerInstructionLoaded=true;
+      $('peer-instructions-path').textContent=result.path||'';$('peer-instructions-status').textContent=t('저장된 지침을 편집할 수 있습니다.');
+    }catch(error){$('peer-instructions-status').textContent=error.message;editor.value='';$('peer-instructions-path').textContent='';}
+    finally{peerInstructionBusy=false;$('peer-instructions-provider').disabled=false;editor.disabled=!peerInstructionLoaded;$('peer-instructions-save').disabled=!peerInstructionLoaded;}
+  }
+  async function savePeerInstructions(){
+    if(peerInstructionBusy||!peerInstructionLoaded)return;
+    peerInstructionBusy=true;const editor=$('peer-instructions-editor'),content=editor.value;
+    $('peer-instructions-save').disabled=true;$('peer-instructions-provider').disabled=true;
+    try{const result=await call('instructions.provider.save',{provider:peerInstructionProvider,revision:peerInstructionRevision,content});
+      peerInstructionRevision=result.revision;peerInstructionOriginal=result.content||'';$('peer-instructions-status').textContent=t('저장했습니다. 다음 요청부터 적용됩니다.');
+    }catch(error){$('peer-instructions-status').textContent=error.message;}
+    finally{peerInstructionBusy=false;$('peer-instructions-provider').disabled=false;$('peer-instructions-save').disabled=false;}
+  }
   function selectSettingsTab(name) {
     if (name === 'account') agentUi?.refreshProviders();
     document.querySelectorAll('[data-settings-tab]').forEach(button => {
@@ -2157,6 +2241,7 @@
       else button.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-settings-panel]').forEach(panel => panel.hidden = panel.dataset.settingsPanel !== name);
+    if(name==='ai')renderProviderSettings();
     $('settings-dialog').scrollTop = 0;
     const content = document.querySelector('.settings-content'); if (content) content.scrollTop = 0;
     frame(() => {
@@ -2687,6 +2772,20 @@
   on('chat-icons-toggle', setChatIcons, 'change');
   $('chat-icons-toggle').checked = chatIconsEnabled; drawStatusIcons(); syncChatIcons();
   on('instructions-reload', loadInstructions); on('instructions-save', saveInstructions);
+  on('peer-instructions-reload',()=>loadPeerInstructions($('peer-instructions-provider').value));
+  on('peer-instructions-provider',()=>loadPeerInstructions($('peer-instructions-provider').value),'change');
+  on('peer-instructions-save',savePeerInstructions);
+  on('local-model-discover',async()=>{
+    const baseUrl=$('local-model-url').value.trim();const result=await call('agents.local.models',{baseUrl});
+    if($('local-model-url').value.trim()!==baseUrl)return;
+    $('local-model-options').replaceChildren(...(result.models||[]).map(id=>{const o=node('option');o.value=id;return o;}));
+    $('local-model-status').textContent=t('모델 {count}개 확인',{count:result.models?.length||0});
+  });
+  on('local-model-add',async()=>{
+    await call('settings.local.add',{baseUrl:$('local-model-url').value,model:$('local-model-id').value,label:$('local-model-label').value});
+    $('local-model-id').value='';$('local-model-label').value='';$('local-model-status').textContent=t('로컬 모델을 등록했습니다.');
+  });
+  on('widget-enabled',async()=>{const enabled=$('widget-enabled').checked;try{await call('settings.widgets.set',{enabled});}catch(error){$('widget-enabled').checked=state.widgetsEnabled!==false;throw error;}},'change');
   $('settings-dialog').addEventListener('cancel', event => { event.preventDefault(); dismiss('settings-dialog'); });
   on('storage-access', () => call('ui.storageAccess')); on('theme', setTheme, 'change');
   on('devtools-check', checkDevtools);
