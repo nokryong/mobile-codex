@@ -103,3 +103,12 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 /* Group message metadata from CodePet's invocation tracking. */
 .agent-speaker { flex-wrap: wrap; }
 .agent-call-source, .agent-work-time { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
+
+/* CodePet face crops. Profile portraits are separate from optional stickers. */
+.agent-avatar.agent-avatar-art { position:relative; overflow:hidden; background:var(--surface); }
+.agent-avatar.agent-avatar-art::before { display:none; }
+.agent-avatar-art > img { position:absolute; display:block; max-width:none; max-height:none; object-fit:cover; border:0; }
+.agent-avatar-art[data-character="gpt"] > img { width:185.185%;height:185.185%;left:-50%;top:-42.593%; }
+.agent-avatar-art[data-character="claude"] > img { width:200%;height:200%;left:-52%;top:-60%; }
+.agent-avatar-art[data-character="gemini"] > img { width:188.679%;height:188.679%;left:-41.509%;top:-49.057%; }
+.agent-avatar-art.agent-avatar-custom > img { width:100%;height:100%;left:0;top:0; }

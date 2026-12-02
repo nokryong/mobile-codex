@@ -31,6 +31,14 @@ public final class MainActivity extends Activity implements Engine.Ui {
     static boolean isChatIconPath(String path) {
         return path != null && path.matches("/chat-icons/[0-9]{2}-[a-z]+(?:-[a-z]+)*\\.png");
     }
+    static boolean isPackagedArtPath(String path) {
+        return path != null && path.startsWith("/agent-art/") && BuiltinIcons.isArtFile(path.substring("/agent-art/".length()));
+    }
+    static WebResourceResponse packagedArtResponse(AssetManager assets, Uri uri) {
+        if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || !isPackagedArtPath(uri.getPath()) || uri.getQuery() != null) return deniedResponse();
+        try { return BuiltinIcons.artResponse(assets,uri.getPath().substring("/agent-art/".length())); }
+        catch (Exception e) { return deniedResponse(); }
+    }
     static boolean isPackagedLogoPath(String path) {
         return "/codex-logo.png".equals(path);
     }
@@ -155,7 +163,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             Map.of("Cache-Control", "private, max-age=86400", "X-Content-Type-Options", "nosniff"), engine.images.open(id));
                     } catch (Exception e) { return denied(); }
                 }
-                // Stable allow-listed URLs resolve through the bundled derivative manifest.
+                if (isPackagedArtPath(path)) return packagedArtResponse(getAssets(), uri);
+                // Old logical URLs remain aliases to the new artwork.
                 if (isChatIconPath(path)) {
                     try { return BuiltinIcons.response(getAssets(), path.substring("/chat-icons/".length())); }
                     catch (Exception e) { return denied(); }

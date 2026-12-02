@@ -28,7 +28,7 @@ Implement equivalent behavior rather than copying Electron code or bypassing And
 | Git hunk stage/revert (dd2eb44) | Native patch application with revision/diff validation, read-only guard and confirmation; reject stale hunks. |
 | Local model providers (2924010, 0627147, c7e6855) | Stable provider/profile IDs, explicit endpoints and compatible streaming/tool capability. |
 | Interactive widgets (6f7130d, dd174c8) | Separate no-native-bridge renderer, deny network/file access and bound execution/resources; handle deletion and slot reuse. Never run generated HTML/JS in privileged app WebView. |
-| Character artwork/profiles (e5b39fc, 2adbdbd, 37b3f28) | Compare Mobile character pack mappings and asset sizes; update selectable profiles, preserve custom packs, no unnecessary legacy binary duplication. |
+| Character artwork/profiles (e5b39fc, 2adbdbd, 37b3f28) | Phase 2 implements provider-specific emotes and cropped avatars; legacy keys mapped to new artwork, user custom packs preserved. |
 | Add-agent button (19e9f02), settings organization (d57cf72), sidebar and quota UI (d6946bd) | Adapt affordances for compact and foldable screens, reuse current mobile dialogs, avoid redundant desktop chrome. |
 | AGY auth monitoring (b24dc112), unavailable agents (b5b372f) | Verify polling stops when authorization required; no automatic browser opening, no silent invocation of unavailable participants. |
 | Classic emote size (84f0ecb) | Verify existing Mobile optimizer/output against new pack; reduce size without altering custom user assets. |

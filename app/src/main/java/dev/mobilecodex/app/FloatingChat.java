@@ -78,14 +78,19 @@ final class FloatingChat implements Engine.Ui {
         GradientDrawable circle = new GradientDrawable(); circle.setShape(GradientDrawable.OVAL); circle.setColor(Color.WHITE);
         view.setBackground(circle); view.setClipToOutline(true); view.setLayoutParams(new LinearLayout.LayoutParams(size, size)); return view;
     }
-    /** Built-in character faces, cropped from the chat stickers (1254px squares). */
+    /** The same cropped CodePet face as the group chat. The status dot still signals activity. */
     @SuppressWarnings("deprecation")
     private android.graphics.Bitmap faceBitmap(String name) {
-        return faces.computeIfAbsent(name, key -> {
-            try (java.io.InputStream stream = service.getAssets().open("web/chat-icons/" + key + ".png")) {
+        return faces.computeIfAbsent("gpt-profile", key -> {
+            try (java.io.InputStream stream = BuiltinIcons.openArt(service.getAssets(), "gpt/01.webp")) {
                 android.graphics.BitmapRegionDecoder decoder = android.graphics.BitmapRegionDecoder.newInstance(stream, false);
-                android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options(); options.inSampleSize = 4;
-                android.graphics.Bitmap bitmap = decoder.decodeRegion(new Rect(300, 390, 940, 1030), options); decoder.recycle(); return bitmap;
+                try {
+                    int width=decoder.getWidth(), height=decoder.getHeight();
+                    Rect crop=new Rect(Math.round(width*.27f),Math.round(height*.23f),Math.round(width*.81f),Math.round(height*.77f));
+                    android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+                    options.inSampleSize = Math.max(1, Math.min(crop.width(),crop.height())/144);
+                    return decoder.decodeRegion(crop,options);
+                } finally { decoder.recycle(); }
             } catch (Exception error) { return null; }
         });
     }

@@ -88,11 +88,16 @@
   function characterVisualKey() { const pack = characterPack(); return characterState.selectedPackId + ':' + JSON.stringify(pack?.icons || {}); }
   function characterErrorText(error) { const text = String(error || ''); for (const prefix of ['아이콘이 없습니다: ', '지원하지 않는 이미지입니다: ']) if (text.startsWith(prefix)) return t(prefix) + text.slice(prefix.length); return t(text); }
   function characterPackName(pack) { return pack?.id === 'builtin' ? t('기본 캐릭터') : (pack?.name || pack?.id || ''); }
-  function characterIconUrl(name, pack = characterPack()) { return pack?.icons?.[name] || C.chatIconUrl(name) || C.chatIconUrl('explaining'); }
+  function characterIconUrl(name, pack = characterPack()) {
+    const folder = pack?.character || pack?.fallbackCharacter || 'gpt';
+    const custom = pack?.id && pack.id !== 'builtin' && !pack.character;
+    return (custom ? pack.icons?.[name] || pack.icons?.[C.legacyKeyForEmote(name)] : null)
+      || C.chatIconUrl(name, folder) || C.chatIconUrl('explaining', folder);
+  }
   function setCharacterState(value) { const next = value?.characters || value; if (!next || !Array.isArray(next.packs)) return; characterState = {...characterState, ...next}; renderCharacterPacks(); }
   function characterIcon(name, cls = '', pack = null) {
     const img = node('img', null, 'chat-character ' + cls); img.src = characterIconUrl(name, pack || undefined); img.alt = ''; img.setAttribute('aria-hidden', 'true'); img.width = 96; img.height = 96; img.loading = 'lazy'; img.decoding = 'async';
-    img.addEventListener('error', () => { if (img.dataset.fallback) { img.hidden = true; return; } img.dataset.fallback = 'builtin'; img.src = C.chatIconUrl(name) || C.chatIconUrl('explaining'); });
+    img.addEventListener('error', () => { if (img.dataset.fallback) { img.hidden = true; return; } img.dataset.fallback = 'builtin'; const folder = pack?.character || pack?.fallbackCharacter || 'gpt'; img.src = C.chatIconUrl(name, folder) || C.chatIconUrl('explaining', folder); });
     return img;
   }
   function ensureCharacterPackUi() {
@@ -107,7 +112,7 @@
     ensureCharacterPackUi(); const card = $('character-pack-card'); if (!card) return;
     const folder = $('character-pack-folder'), status = $('character-pack-status'), list = $('character-pack-list'); folder.textContent = characterState.folderName || t('기본 캐릭터'); status.textContent = characterErrorText(characterState.error) || (characterState.loading ? t('캐릭터 팩을 불러오는 중…') : (characterState.folderConfigured ? t('캐릭터 팩 폴더가 연결되었습니다.') : '')); $('character-pack-change').hidden = !characterState.folderConfigured; $('character-pack-folder-button').hidden = characterState.folderConfigured; $('character-pack-folder-button').disabled = !!characterState.loading; $('character-pack-refresh').disabled = !!characterState.loading; $('character-pack-change').disabled = !!characterState.loading;
     list.replaceChildren(); const packs = characterState.packs || []; if (characterState.folderConfigured && packs.length <= 1) { list.append(node('p', t('폴더 안에 팩 폴더와 mapping.json, 32개 PNG를 넣어 주세요.'), 'empty-note')); }
-    for (const pack of packs) { const row = button('', () => selectCharacterPack(pack.id), 'character-pack-option'); row.dataset.packId = pack.id; row.disabled = !pack.valid || !!characterState.loading; const displayName = characterPackName(pack); row.setAttribute('aria-label', t('캐릭터 팩 선택') + ': ' + displayName); row.setAttribute('aria-pressed', String(pack.id === characterState.selectedPackId)); const preview = node('span', null, 'character-pack-preview'); for (const name of C.chatIconNames().slice(0, 3)) { const image = characterIcon(name, 'character-pack-icon', pack); image.classList.remove('chat-character'); preview.append(image); } const info = node('span', null, 'character-pack-info'); info.append(node('strong', displayName), node('small', pack.valid ? t('32개 상태') : (characterErrorText(pack.error) || t('사용할 수 없음')))); row.append(preview, info, node('span', pack.id === characterState.selectedPackId ? '✓' : '', 'character-pack-check')); list.append(row); }
+    for (const pack of packs) { const row = button('', () => selectCharacterPack(pack.id), 'character-pack-option'); row.dataset.packId = pack.id; row.disabled = !pack.valid || !!characterState.loading; const displayName = characterPackName(pack); row.setAttribute('aria-label', t('캐릭터 팩 선택') + ': ' + displayName); row.setAttribute('aria-pressed', String(pack.id === characterState.selectedPackId)); const preview = node('span', null, 'character-pack-preview'); for (const name of C.chatIconNames().slice(0, 3)) { const image = characterIcon(name, 'character-pack-icon', pack); image.classList.remove('chat-character'); preview.append(image); } const info = node('span', null, 'character-pack-info'); info.append(node('strong', displayName), node('small', pack.valid ? t(pack.id === 'builtin' ? '25개 이모티콘' : '32개 상태') : (characterErrorText(pack.error) || t('사용할 수 없음')))); row.append(preview, info, node('span', pack.id === characterState.selectedPackId ? '✓' : '', 'character-pack-check')); list.append(row); }
   }
   let characterListRequest = null;
   async function loadCharacterPacks() {
@@ -121,7 +126,7 @@
     characterState = {...characterState, loading:true, error:''}; renderCharacterPacks();
     try {
       const result = await call(action, args);
-      if (!result?.cancelled) { setCharacterState(result); renderDraftContext(); drawStatusIcons(); drawMessages(); }
+      if (!result?.cancelled) { setCharacterState(result); renderDraftContext(); drawStatusIcons(); drawMessages(); agentUi?.render(); }
     } catch (error) { characterState = {...characterState, error:error.message}; }
     finally { characterState = {...characterState, loading:false}; renderCharacterPacks(); const row = focusedPack && document.querySelector(`[data-pack-id="${CSS.escape(focusedPack)}"]`); if (row) row.focus(); }
   }
@@ -943,14 +948,14 @@
     for (const textNode of nodes) {
       const text = textNode.nodeValue || '';
       const pattern = streaming
-        ? /\[\[\s*icon\s*:\s*([^\]\r\n]*?)\s*\]\]|\[\[\s*(?:i(?:c(?:o(?:n(?:\s*:\s*[^\]\r\n]*\]?)?)?)?)?)?$/gi
-        : /\[\[\s*icon\s*:\s*([^\]\r\n]*?)\s*\]\]|\[\[\s*i(?:c(?:o(?:n(?:\s*:\s*[^\]\r\n]*\]?)?)?)?)?$/gi;
+        ? /\[\[\s*(icon|codepet_emote)\s*:\s*([^\]\r\n]*?)\s*\]\]|\[\[\s*(?:(?:icon|codepet_emote)(?:\s*:\s*[^\]\r\n]*\]?)?|codepet_emot|codepet_emo|codepet_em|codepet_e|codepet_|codepet|codepe|codep|code|ico|cod|ic|co|i|c)?$/gi
+        : /\[\[\s*(icon|codepet_emote)\s*:\s*([^\]\r\n]*?)\s*\]\]|\[\[\s*(?:(?:icon|codepet_emote)(?:\s*:\s*[^\]\r\n]*\]?)?|codepet_emot|codepet_emo|codepet_em|codepet_e|codepet_|codepet|codepe|codep|code|ico|cod|ic|co|i|c)$/gi;
       let match, cursor = 0, changed = false;
       const fragment = document.createDocumentFragment();
       while ((match = pattern.exec(text))) {
         changed = true;
         fragment.append(document.createTextNode(text.slice(cursor, match.index)));
-        const iconName = match[1] === undefined ? null : C.chatIconForTag(match[1]);
+        const iconName = match[2] === undefined ? null : (match[1].toLowerCase() === 'codepet_emote' ? C.chatEmoteForTag(match[2]) : C.chatIconForTag(match[2]));
         if (chatIconsEnabled && iconName) {
           const url = characterIconUrl(iconName, pack || undefined);
           const oldIndex = previousIcons.findIndex(image => image.dataset.messageIconKey === iconName && image.getAttribute('src') === url);
@@ -1052,13 +1057,30 @@
     time.dateTime = date.toISOString(); time.title = date.toLocaleString(L.language());
     time.setAttribute('aria-label', time.title); return time;
   }
-  function agentCharacter(id) {
-    const chosen = (state.agents || []).find(a => a.id === id)?.character;
-    return chosen ? characterState.packs.find(p => p.id === chosen && p.valid !== false) || null : null;
+  function agentCharacter(id, explicit) {
+    if (id === 'codex' || !id) return characterPack();
+    const chosen = explicit ?? (state.agents || []).find(a => a.id === id)?.character;
+    const folder = C.characterFolder(id) || 'gpt';
+    const custom = chosen && chosen !== 'builtin' && characterState.packs.find(p => p.id === chosen && p.valid !== false);
+    return custom ? {...custom, fallbackCharacter:folder} : {id:'builtin-'+id, character:folder, icons:{}};
+  }
+  function agentAvatar(id, name, explicit) {
+    const pack = agentCharacter(id, explicit), folder = C.characterFolder(id) || 'gpt';
+    const avatar = node('span', null, 'agent-avatar agent-avatar-art');
+    avatar.dataset.agent = id; avatar.dataset.character = folder; avatar.setAttribute('aria-hidden', 'true');
+    const custom = pack?.id && pack.id !== 'builtin' && !pack.character;
+    if (custom) avatar.classList.add('agent-avatar-custom');
+    const image = node('img'); image.alt = ''; image.decoding = 'async';
+    image.src = custom ? characterIconUrl('idle', pack) : C.characterAvatarUrl(folder);
+    image.addEventListener('error', () => {
+      if (image.dataset.fallback) { avatar.classList.remove('agent-avatar-art'); avatar.textContent = name.slice(0,1); return; }
+      image.dataset.fallback = 'true'; avatar.classList.remove('agent-avatar-custom'); image.src = C.characterAvatarUrl(folder);
+    });
+    avatar.append(image); return avatar;
   }
   function agentSpeaker(m) {
     const name = m.agent ? (m.agentName || m.agent) : 'Codex', label = node('div', null, 'agent-speaker');
-    const avatar = node('span', name.slice(0, 1), 'agent-avatar'); avatar.dataset.agent = m.agent || 'codex'; avatar.setAttribute('aria-hidden', 'true');
+    const avatar = agentAvatar(m.agent || 'codex', name);
     label.append(avatar, node('strong', name));
     const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini'})[id]).filter(Boolean) : [];
     if (callers.length) label.append(node('span',t('호출: {name}',{name:callers.join(', ')}),'agent-call-source'));
@@ -1082,9 +1104,9 @@
       previous = el;
       el.classList.toggle('pro-consultation-message', m.kind === 'proConsultation');
       el.classList.toggle('agent-message', !!m.agent);
-      const agentPack = m.agent ? agentCharacter(m.agent) : null;
+      const agentPack = agentCharacter(m.agent || 'codex');
       const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
-      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, agentPack?.id, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
+      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
       if (el.dataset.signature !== signature) {
         el.dataset.signature = signature;
         if (m.role === 'user') {
@@ -2600,7 +2622,7 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
   const resetCreditPanel = $('reset-credits');
-  agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
+  agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
   $('usage-limits').after(resetCreditPanel);
   viewportChanged();
   call('state').then(async initial => { render(initial); loadCharacterPacks(); recoverVoiceInput(); loadUpdates(); try { acceptPickedAttachments(await call('attachments.recover'), ''); } catch {} }).catch(e => toast(e.message));

@@ -22,7 +22,7 @@ const packSnapshot = { folderName: 'Character packs', folderConfigured: true, se
       await page.route('**/*', route => {
         const url = new URL(route.request().url());
         if (url.origin !== 'https://appassets.androidplatform.net') return route.abort();
-        if (url.pathname.startsWith('/packs/')) return route.fulfill({ path: path.join(web, 'chat-icons/06-done.webp'), contentType:'image/webp' });
+        if (url.pathname.startsWith('/packs/')) return route.fulfill({ path: path.join(web, 'agent-art/gpt/04.png'), contentType:'image/png' });
         const file = require('./icon_asset.cjs').iconAsset(web,url.pathname);
         return fs.existsSync(file) && file.startsWith(web + path.sep) ? route.fulfill({ path: file }) : route.fulfill({ status: 404, body: '' });
       });

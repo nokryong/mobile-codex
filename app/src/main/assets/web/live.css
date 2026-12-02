@@ -71,3 +71,8 @@ html[data-theme=dark] #live-start:hover:not(:disabled)::before { background: rgb
 .live-settings-panel .primary-button { width: 100%; margin-top: 12px; }
 @media (max-width: 360px) { .live-dialog { padding-inline: 12px; } .live-controls { gap: 6px; } .live-controls > .icon-button { min-width: 44px; height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .live-orb::before,.live-orb::after { animation: none; } }
+
+/* CodePet Live artwork; keep the voice-level animation transform. */
+.live-orb { border-radius:24%; background: url("agent-art/gpt/live.png") center / contain no-repeat; box-shadow:none; }
+.live-orb::before,.live-orb::after { display:none; }
+.live-orb[data-speaker="user"] { box-shadow:none; }

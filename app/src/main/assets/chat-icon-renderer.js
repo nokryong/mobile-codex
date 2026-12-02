@@ -1,9 +1,8 @@
 /*
  * ChatGPT assistant-message icon renderer.
  *
- * Artwork source bucket: mytaskmanager-cf059.appspot.com.  The Android
- * WebViewClient loads the fixed Firebase images with a bundled fallback from the same-origin path
- * below, so this asset needs no Firebase configuration or cross-origin fetch.
+ * Bundled CodePet GPT artwork through an image-only same-origin route.
+ * Historical tags and filenames are translated; no remote icon downloads.
  */
 (function () {
   'use strict';
@@ -17,16 +16,8 @@
 
   const ICON_SIZE = 128;
   const ASSET_BASE = 'https://chatgpt.com/__mobile_codex_icons__/';
-  const ICON_ROWS = [
-    ['대기중', '01-idle.png'], ['접수', '02-acknowledged.png'], ['생각중', '03-thinking.png'], ['작업중', '04-working.png'],
-    ['주인님?', '05-question.png'], ['해냈다', '06-done.png'], ['왜안됨', '07-blocked.png'], ['계획대로', '08-smug.png'],
-    ['안녕', '09-greeting.png'], ['어디보자', '10-inspecting.png'], ['잘보세요', '11-explaining.png'], ['찾았다', '12-discovery.png'],
-    ['잠깐', '13-caution.png'], ['미안해요', '14-sorry.png'], ['좋았어', '15-happy.png'], ['진짜?', '16-skeptical.png'],
-    ['어흐~', '17-eohu.png'], ['우헤헤', '18-uhehe.png'], ['븅신', '19-insult.png'], ['펀치', '20-punch.png'],
-    ['조금애매함', '21-uncertain.png'], ['아닌데?', '22-disagree.png'], ['그건안돼', '23-not-allowed.png'], ['파일줘봐', '24-file-request.png'],
-    ['검토완료', '25-reviewed.png'], ['출처있음', '26-source.png'], ['수정완료', '27-fixed.png'], ['ㄹㅇㅋㅋ', '28-lol.png'],
-    ['정말이지', '29-good-grief.png'], ['윙크', '30-wink.png'], ['하트', '31-heart.png'], ['잘자', '32-sleep.png']
-  ];
+  const ICON_ROWS = [["대기중","01-idle.png","14.webp"],["접수","02-acknowledged.png","14.webp"],["생각중","03-thinking.png","05.webp"],["작업중","04-working.png","05.webp"],["주인님?","05-question.png","14.webp"],["해냈다","06-done.png","04.png"],["왜안됨","07-blocked.png","10.png"],["계획대로","08-smug.png","25.png"],["안녕","09-greeting.png","14.webp"],["어디보자","10-inspecting.png","05.webp"],["잘보세요","11-explaining.png","24.png"],["찾았다","12-discovery.png","21.png"],["잠깐","13-caution.png","08.png"],["미안해요","14-sorry.png","19.png"],["좋았어","15-happy.png","04.png"],["진짜?","16-skeptical.png","16.png"],["어흐~","17-eohu.png","20.png"],["우헤헤","18-uhehe.png","13.png"],["븅신","19-insult.png","15.png"],["펀치","20-punch.png","22.png"],["조금애매함","21-uncertain.png","12.webp"],["아닌데?","22-disagree.png","03.png"],["그건안돼","23-not-allowed.png","02.png"],["파일줘봐","24-file-request.png","06.webp"],["검토완료","25-reviewed.png","01.webp"],["출처있음","26-source.png","24.png"],["수정완료","27-fixed.png","11.webp"],["ㄹㅇㅋㅋ","28-lol.png","09.webp"],["정말이지","29-good-grief.png","22.png"],["윙크","30-wink.png","23.png"],["하트","31-heart.png","07.png"],["잘자","32-sleep.png","17.png"]];
+  const NEW_ROWS = [["검토완료","01.webp"],["그건안돼","02.png"],["그정돈아님","03.png"],["좋은데","04.png"],["내가볼게","05.webp"],["파일줘봐","06.webp"],["하트","07.png"],["잠깐만","08.png"],["이건웃기네","09.webp"],["오류났다","10.png"],["수정완료","11.webp"],["몰루","12.webp"],["우헤헤","13.png"],["주인님","14.webp"],["멍청","15.png"],["ㄹㅇ이가","16.png"],["잘자","17.png"],["개꿀쌉야르","18.png"],["엉엉슨","19.png"],["어흐","20.png"],["요이","21.png"],["싸늘","22.png"],["메롱","23.png"],["그건말이죠","24.png"],["별눈로우앵글","25.png"]];
   const CATEGORY_ROWS = {
     질문: ['주인님?'], 확인: ['검토완료'], 검색: ['어디보자'], 완료: ['해냈다'], 긍정: ['좋았어'],
     부정: ['아닌데?', '그건안돼'], 웃기: ['우헤헤', 'ㄹㅇㅋㅋ'], 사랑: ['하트', '윙크', '어흐~'], 화남: ['펀치'],
@@ -42,7 +33,7 @@
     부탁: '요청', 주세요: '요청', 로딩: '작업중', 진행중: '작업중', 실패: '오류', 문제: '오류',
     뽐내기: '자랑', 잘난척: '자랑', 격려: '응원', 힘내: '응원'
   };
-  const TOKEN = /\[\[\s*icon\s*:\s*([^\]\r\n]+?)\s*\]\]|\[\s*([0-9]{2}[^\]\r\n]+?)\s*\]/g;
+  const TOKEN = /\[\[\s*(?:icon|codepet_emote)\s*:\s*([^\]\r\n]+?)\s*\]\]|\[\s*([0-9]{2}[^\]\r\n]+?)\s*\]/gi;
   const STYLE_ID = 'mc-chat-icon-renderer-style';
   const OWNED = '[data-mc-chat-icon-owned="true"]';
   const ASSISTANT = '[data-message-author-role="assistant"],article[data-turn="assistant"]';
@@ -54,11 +45,12 @@
   let observer = null, scheduled = false;
   const pendingRoots = new Set();
 
-  for (const [name, file] of ICON_ROWS) {
-    icons[name] = {name, file};
+  for (const [name, file, artwork] of ICON_ROWS) {
+    icons[name] = {name, file:artwork};
     aliases[normalize(name)] = name;
     aliases[normalize(file.replace(/\.png$/i, ''))] = name;
   }
+  for (const [name,file] of NEW_ROWS) { icons[name] = {name,file}; aliases[normalize(name)] = name; }
   for (const [category, names] of Object.entries(CATEGORY_ROWS)) {
     const key = normalize(category);
     categories[key] = names.filter((name) => icons[name]);
@@ -120,7 +112,7 @@
       wrapper.title = name + ': image failed to load';
       wrapper.replaceChildren(document.createTextNode(raw));
     }, {once: true});
-    image.src = ASSET_BASE + encodeURIComponent(icons[name].file);
+    image.src = ASSET_BASE + 'new/' + encodeURIComponent(icons[name].file);
     wrapper.appendChild(image);
     return wrapper;
   }

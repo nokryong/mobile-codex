@@ -16,7 +16,7 @@ test('participants show only their actual approval modes and independent running
   agentRun:{active:['codex','claude','gemini'],states:{codex:'responding',claude:'working',gemini:'waiting'},queue:[]}};
  w.eval(fs.readFileSync(path.join(root,'agents-ui.js'),'utf8'));
  const ui=w.MobileCodexAgents.init({getState:()=>state,call:async(action,args)=>{calls.push({action,args});return {};},
-  getCharacters:()=>({packs:[]}),closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
+  agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},getCharacters:()=>({packs:[]}),closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
  d.querySelector('#agents-toggle').click();
  for(const id of ['codex','claude','gemini'])d.querySelector('.agent-card[data-agent='+id+'] .agent-row').click();
  const options=label=>[...d.querySelector('select[aria-label="'+label+'"]').options].map(o=>o.value);

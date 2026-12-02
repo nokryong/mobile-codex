@@ -1,5 +1,6 @@
 /* UI messages only; user/model/file content is never translated. */
 window.MobileCodexEnglish = {
+  "25개 이모티콘": "25 emotes",
   "사용자": "User",
   "호출: {name}": "Called by {name}",
   "작업 시간 {time}": "Work time {time}",

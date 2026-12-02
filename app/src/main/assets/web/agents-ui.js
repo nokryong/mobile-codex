@@ -9,7 +9,7 @@
   const EFFORTS = {none:'None', minimal:'Minimal', low:'Light', medium:'Medium', high:'High', xhigh:'Extra High', max:'Max', ultra:'Ultra'};
   const MODES = [{id:'chat', label:'대화만'}, {id:'read', label:'프로젝트 읽기'}, {id:'write', label:'프로젝트 수정'}];
   const PROVIDER_STATE = {ready:'연결됨', missing:'CLI 설치 필요', login_required:'로그인 필요', unverified:'상태 확인 불가', unavailable:'실행 확인 필요', unsupported:'업데이트 필요', unchecked:'확인 전', installing:'설치 중…', login:'로그인 진행 중…'};
-  window.MobileCodexAgents = { init({call, getState, toast, show, close, closeAddMenu, closeFilePanel, openAccounts, openLinuxSettings, usageGauge, usageTime, getCharacters, characterIcon}) {
+  window.MobileCodexAgents = { init({call, getState, toast, show, close, closeAddMenu, closeFilePanel, openAccounts, openLinuxSettings, usageGauge, usageTime, getCharacters, characterIcon, agentAvatar}) {
     const t = window.MobileCodexLocale?.t || (text => text);
     const $ = id => document.getElementById(id);
     const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
@@ -60,13 +60,7 @@
       return 'idle';
     }
     const STATUS_LABEL = {responding:'응답 중', working:'작업 중', waiting:'작업 차례 대기', approval:'승인 대기', queued:'차례 대기', idle:'대기'};
-    /** A usable character pack by id, or null for the letter avatar. */
-    const characterPack = id => id ? (getCharacters()?.packs || []).find(p => p.id === id && p.valid !== false) || null : null;
-    function avatar(id, name, character = '') {
-      const pack = characterPack(character);
-      if (pack) { const img = characterIcon('idle', 'agent-avatar agent-avatar-image', pack); img.dataset.agent = id; return img; }
-      const a = el('span', name.slice(0, 1), 'agent-avatar'); a.dataset.agent = id; a.setAttribute('aria-hidden', 'true'); return a;
-    }
+    function avatar(id, name, character) { return agentAvatar(id, name, character); }
     function codexSettings() {
       const state = getState(), box = el('div', null, 'agent-settings');
       const models = (state.models || []).filter(m => !m.hidden).map(m => ({id:m.model || m.id, label:m.displayName || m.model || m.id}));
@@ -108,8 +102,8 @@
       effort.onchange = () => setAgents([{id:agent.id, effort:effort.value}]);
       mode.onchange = () => { approval.disabled = mode.value !== 'write'; return setAgents([{id:agent.id, mode:mode.value}]); };
       const remove = btn(t('대화에서 내보내기'), () => setAgents([{id:agent.id, enabled:false}]), 'secondary-button agent-remove');
-      const packs = (getCharacters()?.packs || []).filter(p => p.valid !== false);
-      const character = select([{id:'', label:t('글자 아이콘')}, ...packs.map(p => ({id:p.id, label:p.name || p.id}))], agent.character || '', agent.name + ' ' + t('캐릭터'));
+      const packs = (getCharacters()?.packs || []).filter(p => p.valid !== false && p.id !== 'builtin');
+      const character = select([{id:'', label:t('기본 캐릭터')}, ...packs.map(p => ({id:p.id, label:p.name || p.id}))], packs.some(p=>p.id===agent.character) ? agent.character : '', agent.name + ' ' + t('캐릭터'));
       character.onchange = () => setAgents([{id:agent.id, character:character.value}]);
       box.append(field(t('모델'), model), field(t('추론'), effort), field(t('권한'), mode), field(t('승인 방식'), approval), field(t('캐릭터'), character));
       if (info.state && info.state !== 'ready') box.append(el('p', t(PROVIDER_STATE[info.state] || '확인 전') + (info.reason ? ' · ' + info.reason : ''), 'agent-warning'), btn(t('계정 연결'), openAccounts));
@@ -137,7 +131,7 @@
       renderAvatars();
       const panel = $('agents-panel'); if (!panel || panel.hidden) return;
       const state = getState();
-      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
+      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, getCharacters()?.packs, getCharacters()?.selectedPackId, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
       // Never rebuild a select the user is operating.
       if (signature === panelSignature || (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) return;
       panelSignature = signature;
