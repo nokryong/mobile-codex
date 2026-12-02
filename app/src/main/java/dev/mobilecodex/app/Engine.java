@@ -661,6 +661,12 @@ public final class Engine {
             return;
         }
         if (action.startsWith("agents.")) {
+            // Native run/stop RPCs are internal; the WebView only requests catalog/setup operations.
+            if(!Set.of("agents.providers","agents.providers.check","agents.provider.install","agents.provider.login","agents.provider.input","agents.provider.stop","agents.local.models").contains(action)){
+                reply.complete(null,new IOException(t("지원하지 않는 에이전트 요청입니다.")));return;
+            }
+            if(action.equals("agents.local.models"))try{ProviderSettings.localBase(args.optString("baseUrl"));}
+            catch(Exception error){reply.complete(null,error);return;}
             agentRequests.incrementAndGet();
             try {
                 context.startForegroundService(new Intent(context, EngineService.class));
@@ -1830,7 +1836,7 @@ public final class Engine {
         GroupRun interruptedGroup = group;
         boolean keepPeers=args.optBoolean("keepPeers");
         if(keepPeers && interruptedGroup!=null && interruptedGroup.local.equals(threadId)) {
-            List<String> recipients=AgentGroup.mentions(text,AgentGroup.participants(active));
+            List<String> recipients=AgentGroup.mentions(text,active);
             if(!interruptedGroup.codexRunning || recipients.stream().anyMatch(id->!AgentGroup.CODEX.equals(id)))
                 throw new IOException(t("즉시 추가 지시는 현재 Codex 작업에만 보낼 수 있습니다."));
         }
@@ -2199,6 +2205,13 @@ public final class Engine {
         if (input.length() == 0) throw new IOException(t("메시지나 첨부 파일을 추가해 주세요."));
         start();
         if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
+        JSONObject defaults=providerSettings.preference("codex");
+        if(active==null){
+            if(model.isBlank())model=defaults.optString("model");
+            if(effort.isBlank())effort=defaults.optString("effort");
+            if(fastMode==null&&defaults.optBoolean("fastMode"))fastMode=true;
+            AgentGroup.validateAliases(obj("codexAlias",defaults.optString("alias"),"agents",draftAgents));
+        }
         String actualModel = resolvedModel(model);
         // A supplied value applies to this new turn only. Omission deliberately
         // preserves legacy inheritance and does not alter a session preference.
@@ -2212,7 +2225,8 @@ public final class Engine {
             candidateLocalId = "local-" + UUID.randomUUID();
             candidate = obj("id", candidateLocalId, "sessionVersion", 2, "codexThreadId", candidateRemoteId,
                 "title", titleFor(text, attachmentIds), "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(), "model", actualModel,
-                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1, "fastMode", false);
+                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1, "fastMode", false,
+                "effort",effort,"codexName",defaults.optString("name","Codex"),"codexAlias",defaults.optString("alias"));
         } else {
             if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
             if (activeCodexThreadId().isBlank()) {
@@ -2262,6 +2276,7 @@ public final class Engine {
             }
             if (fastMode != null) active.put("fastMode", fastMode);
             active.remove("forkContextPending");
+            active.put("effort",effort);
             JSONObject message = userMessage(text, attachmentIds, skills, mentions);
             if (consultation != null) message.put("consultPro", true);
             active.getJSONArray("messages").put(message);
@@ -2331,7 +2346,7 @@ public final class Engine {
         if(title.length()>72)title=title.substring(0,72);
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(분기)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
-            "fastMode",source.optBoolean("fastMode"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
+            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
             "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
         JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
         if(agents!=null)for(int i=0;i<agents.length();i++){
@@ -2706,6 +2721,7 @@ public final class Engine {
             JSONObject m = messages.getJSONObject(i); if (m.optString("id").equals(id)) return m;
         }
         JSONObject m = obj("id", id, "role", "assistant", "text", "");
+        if(active.has("codexName"))m.put("agentName",active.optString("codexName","Codex"));
         GroupRun run = group;
         CodexInvocation invocation=codexInvocations.get(active.optString("id"));
         if(invocation!=null) {
@@ -3007,7 +3023,7 @@ public final class Engine {
         JSONArray source = active == null ? draftAgents : active.optJSONArray("agents"), out = new JSONArray();
         if (source != null) for (int i = 0; i < source.length(); i++) {
             JSONObject agent = source.optJSONObject(i); if (agent == null) continue;
-            out.put(obj("id", agent.optString("id"), "provider", agent.optString("provider"), "name", agent.optString("name"),
+            out.put(obj("id", agent.optString("id"), "provider", agent.optString("provider"), "name", agent.optString("name"),"alias",agent.optString("alias"),
                 "model", agent.optString("model"), "effort", agent.optString("effort"), "mode", agent.optString("mode", "chat"),
                 "approvalMode", agent.optString("approvalMode", "ask"), "character", agent.optString("character"), "enabled", agent.optBoolean("enabled", true)));
         }
@@ -3096,7 +3112,9 @@ public final class Engine {
         for (int i = 0; i < changes.length(); i++) {
             JSONObject change = changes.getJSONObject(i);
             String id = change.optString("id"), mode = change.optString("mode", "");
-            if (AgentGroup.agent(id) == null) throw new IOException(t("지원하지 않는 에이전트입니다."));
+            String[] spec=AgentGroup.agent(id);
+            if (spec == null) throw new IOException(t("지원하지 않는 에이전트입니다."));
+            if(id.equals("local")&&!mode.isEmpty()&&!mode.equals("chat"))throw new IOException(t("로컬 모델은 대화 전용입니다."));
             if (!mode.isEmpty() && !AgentGroup.MODES.contains(mode)) throw new IOException(t("잘못된 권한입니다."));
             String approval = change.optString("approvalMode", "ask");
             if (!Set.of("ask", "allow-all", "auto-review").contains(approval) || ("auto-review".equals(approval) && !id.equals("claude")))
@@ -3105,13 +3123,16 @@ public final class Engine {
             for (int j = 0; j < next.length(); j++) if (next.getJSONObject(j).optString("id").equals(id)) agent = next.getJSONObject(j);
             if (agent == null) {
                 if (change.has("enabled") && !change.optBoolean("enabled")) continue;
-                JSONObject created = AgentGroup.newAgent(id, change.optString("model"), change.optString("effort"), mode.isEmpty() ? "chat" : mode);
-                created.put("approvalMode", approval);
+                JSONObject defaults=providerSettings.preference(spec[1]);
+                String model=change.optString("model",defaults.optString("model"));
+                if(id.equals("local"))providerSettings.profile(model);
+                JSONObject created = AgentGroup.newAgent(id,model,change.optString("effort",defaults.optString("effort")),mode.isEmpty()?"chat":mode);
+                created.put("approvalMode",approval).put("name",defaults.optString("name",spec[2])).put("alias",defaults.optString("alias"));
                 if (change.has("character") && change.optString("character").trim().length() <= 120) created.put("character", change.optString("character").trim());
                 next.put(created);
                 continue;
             }
-            if (change.has("model")) agent.put("model", change.optString("model"));
+            if (change.has("model")) {if(id.equals("local"))providerSettings.profile(change.optString("model")); agent.put("model", change.optString("model"));}
             if (change.has("effort")) agent.put("effort", change.optString("effort"));
             if (!mode.isEmpty()) agent.put("mode", mode);
             if (change.has("approvalMode")) agent.put("approvalMode", approval);
@@ -3120,6 +3141,7 @@ public final class Engine {
             // A removed agent keeps its own session and cursor, so a re-invite continues from there.
             if (change.has("enabled")) agent.put("enabled", change.optBoolean("enabled"));
         }
+        AgentGroup.validateAliases(obj("agents",next,"codexAlias",owner==null?providerSettings.preference("codex").optString("alias"):owner.optString("codexAlias")));
         if (owner == null) { draftAgents = next; publish(); return; }
         owner.put("agents", next);
         // Codex already answered everything before the first invitation.
@@ -3242,13 +3264,24 @@ public final class Engine {
     }
     private void startAgent(GroupRun run, JSONObject owner, JSONObject member, JSONArray callers) {
         String id = member.optString("id"), mode = member.optString("mode", "chat"), key = owner.optString("workspaceKey");
-        JSONObject message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", id, "agentName", AgentGroup.name(id),
+        JSONObject message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", id, "agentName", AgentGroup.name(owner,id),
             "text", "", "status", "streaming", "createdAt", System.currentTimeMillis(), "callers", callers);
         AgentTurn turn = new AgentTurn(id, message, lastMessageId(run.context));
         run.active.put(turn.runId, turn);
         recordInvocation(owner,turn.runId,id,callers);
         try { message.put("invocationId",turn.runId); } catch (Exception ignored) {}
         try {
+            if("local".equals(id)){
+                if(!"chat".equals(mode))throw new IOException(t("로컬 모델은 대화 전용입니다."));
+                JSONObject profile=providerSettings.profile(member.optString("model"));
+                JSONObject stateless=new JSONObject(member.toString());stateless.remove("nativeSession");stateless.remove("cursorId");
+                context.startForegroundService(new Intent(context, EngineService.class));
+                agentRequest("agents.run",obj("runId",turn.runId,"sessionId",run.local,"memberId",id,"provider","local","mode","chat",
+                    "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context,chatIconsEnabled)
+                    +"\n로컬 모델은 텍스트 대화 전용입니다. 파일 내용·첨부 이미지·실행 권한은 제공되지 않습니다."),
+                    (result,error)->{if(error!=null)io.execute(()->agentRunEvent(obj("runId",turn.runId,"kind","error","message",unwrap(error).getMessage())));});
+                return;
+            }
             if (!mode.equals("chat")) {
                 if (key.isBlank()) throw new IOException(t("작업 폴더가 없는 대화입니다. 참가자 설정에서 권한을 '대화만'으로 바꿔 주세요."));
                 if (terminal.busy()) throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));

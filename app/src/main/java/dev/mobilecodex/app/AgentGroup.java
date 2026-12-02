@@ -15,13 +15,13 @@ final class AgentGroup {
     private AgentGroup() {}
     static final String CODEX = "codex";
     /** Invitable agents: member id, provider id, display name. */
-    static final List<String[]> AGENTS = List.of(new String[]{"claude", "claude", "Claude"}, new String[]{"gemini", "agy", "Gemini"});
+    static final List<String[]> AGENTS = List.of(new String[]{"claude", "claude", "Claude"}, new String[]{"gemini", "agy", "Gemini"}, new String[]{"local", "local", "Local"});
     static final Set<String> MODES = Set.of("chat", "read", "write");
     static final int MAX_CONTEXT = 160000;
     private static final Map<String, List<String>> ALIASES = Map.of(
         CODEX, List.of("codex", "코덱스"),
         "claude", List.of("claude", "클로드"),
-        "gemini", List.of("gemini", "agy", "antigravity", "제미나이"));
+        "gemini", List.of("gemini", "agy", "antigravity", "제미나이"), "local",List.of("local","로컬"));
     private static final List<String> EVERYONE = List.of("all", "everyone", "모두", "전원");
     private static final Pattern MENTION = Pattern.compile("@([\\p{L}\\p{N}_-]+)");
     private static final Pattern CALLER = Pattern.compile("[\\p{L}\\p{N}_@-]");
@@ -33,6 +33,24 @@ final class AgentGroup {
     }
     static String name(String id) { if (CODEX.equals(id)) return "Codex"; String[] value = agent(id); return value == null ? id : value[2]; }
 
+    static String name(JSONObject session,String id) {
+        if(session==null)return name(id);
+        if(CODEX.equals(id))return session.optString("codexName","Codex");
+        JSONObject member=member(session,id);
+        return member==null?name(id):member.optString("name",name(id));
+    }
+    static String alias(JSONObject session,String id) {
+        if(session==null)return "";
+        if(CODEX.equals(id))return session.optString("codexAlias");
+        JSONObject member=member(session,id);return member==null?"":member.optString("alias");
+    }
+    static void validateAliases(JSONObject session) {
+        Set<String> aliases=new HashSet<>();
+        for(String id:participants(session)){
+            String alias=alias(session,id).toLowerCase(Locale.ROOT);
+            if(!alias.isBlank()&&!aliases.add(alias))throw new IllegalArgumentException("대화 참가자의 호출명이 중복되었습니다.");
+        }
+    }
     /** Enabled agents in invitation order. */
     static List<JSONObject> enabled(JSONObject session) {
         List<JSONObject> out = new ArrayList<>();
@@ -72,7 +90,13 @@ final class AgentGroup {
         return rest.isEmpty() || !rest.matches("^[A-Za-z0-9_-].*");
     }
     /** Participant ids called in text, in the order they were first mentioned. */
-    static List<String> mentions(String text, List<String> participants) {
+    static List<String> mentions(String text,List<String> participants){return mentions(text,participants,Map.of());}
+    static List<String> mentions(String text,JSONObject session){
+        List<String> ids=participants(session);Map<String,String> custom=new LinkedHashMap<>();
+        for(String id:ids){String alias=alias(session,id);if(!alias.isBlank())custom.put(id,alias);}
+        return mentions(text,ids,custom);
+    }
+    private static List<String> mentions(String text,List<String> participants,Map<String,String> custom) {
         String source = mask(text);
         LinkedHashSet<String> found = new LinkedHashSet<>();
         Matcher matcher = MENTION.matcher(source);
@@ -81,14 +105,16 @@ final class AgentGroup {
             if (NOT_A_CALL.matcher(source.substring(matcher.end())).find()) continue;
             String token = matcher.group(1);
             if (EVERYONE.stream().anyMatch(alias -> matches(token, alias))) { found.addAll(participants); continue; }
-            for (String id : participants)
-                if (ALIASES.getOrDefault(id, List.of(id)).stream().anyMatch(alias -> matches(token, alias))) { found.add(id); break; }
+            String canonical=null;
+            for(String id:participants)if(ALIASES.getOrDefault(id,List.of(id)).stream().anyMatch(alias->matches(token,alias))){canonical=id;break;}
+            if(canonical!=null)found.add(canonical);
+            else for(String id:participants)if(token.equalsIgnoreCase(custom.get(id))){found.add(id);break;}
         }
         return new ArrayList<>(found);
     }
     /** Without a mention everyone answers; this orders dispatch, not the responses. */
     static List<String> targets(String text, JSONObject session) {
-        List<String> participants = participants(session), called = mentions(text, participants);
+        List<String> participants = participants(session), called = mentions(text, session);
         List<String> ids = called.isEmpty() ? participants : called;
         List<String> ordered = new ArrayList<>();
         if (ids.contains(CODEX)) ordered.add(CODEX);
@@ -99,7 +125,7 @@ final class AgentGroup {
     static String speaker(JSONObject message) {
         if ("user".equals(message.optString("role"))) return "사용자";
         String agent = message.optString("agent");
-        return agent.isBlank() ? "@codex (Codex)" : "@" + agent + " (" + message.optString("agentName", name(agent)) + ")";
+        return agent.isBlank() ? "@codex ("+message.optString("agentName","Codex")+")" : "@" + agent + " (" + message.optString("agentName", name(agent)) + ")";
     }
     private static boolean shareable(JSONObject message) {
         if (message == null) return false;
@@ -145,7 +171,7 @@ final class AgentGroup {
     }
     private static String roster(JSONObject session, String self) {
         List<String> names = new ArrayList<>();
-        for (String id : participants(session)) if (!id.equals(self)) names.add("@" + id + " (" + name(id) + ")");
+        for (String id : participants(session)) if (!id.equals(self)) names.add("@" + id + " (" + name(session,id) + (alias(session,id).isBlank()?"":", @"+alias(session,id)) + ")");
         return String.join(", ", names);
     }
     /** Context placed before the user's own input when Codex takes its turn. */
@@ -175,7 +201,7 @@ final class AgentGroup {
             case "write" -> "작업 폴더는 mobile_* 도구로 다룰 수 있습니다. 수정·명령은 앱의 승인 설정과 작업 차례를 따릅니다.";
             default -> "파일이나 휴대폰 도구는 사용할 수 없습니다. 대화로만 답하세요.";
         };
-        String header = "당신은 Mobile Codex 그룹 대화의 @" + id + " (" + name(id) + ")입니다. 다른 참가자: " + roster(session, id) + ".\n"
+        String header = "당신은 Mobile Codex 그룹 대화의 @" + id + " (" + name(session,id) + ")입니다. 다른 참가자: " + roster(session, id) + ".\n"
             + access + " 공유된 대화 기록을 읽고 답하세요. 같은 질문에 다른 참가자도 동시에 답할 수 있습니다. 다른 참가자 의견이 꼭 필요할 때만 독립된 @ID로 호출하세요. "
             + "@file:경로, @app:이름은 참가자 호출이 아닙니다. 도구 결과 없이 작업 성공을 주장하지 마세요.\n"
             + ChatIconInstructions.forEnabled(chatIconsEnabled) + "\n";
@@ -190,7 +216,8 @@ final class AgentGroup {
     /** The agent ids an AI reply asks to hear from next. */
     static List<String> followUps(String text, JSONObject session, String self) {
         List<String> out = new ArrayList<>();
-        for (String id : mentions(text, participants(session))) if (!id.equals(self)) out.add(id);
+        if("local".equals(self))return out; // chat-only local output cannot auto-invoke a privileged peer
+        for (String id : mentions(text, session)) if (!id.equals(self)) out.add(id);
         return out;
     }
     static JSONObject newAgent(String id, String model, String effort, String mode) throws Exception {

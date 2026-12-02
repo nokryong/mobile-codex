@@ -2,6 +2,7 @@
 // Runs invited Claude/Antigravity turns for the Engine. The Engine owns the
 // conversation, its order and its history; this process only drives the CLIs.
 const {CliProvider,lines,turnImages}=require('./providers.cjs');
+const {listLocalModels,runLocalModel}=require('./local-models.cjs');
 const pending=new Map();let seq=0,closed=false;
 const write=value=>{if(!closed)process.stdout.write(JSON.stringify(value)+'\n');};
 const emit=(method,params)=>write({method,params});
@@ -17,7 +18,8 @@ const runs=new Map();
 let providerChecks=Promise.resolve();
 
 function start(p) {
-  const provider=providers[p.provider];if(!provider)throw new Error('지원하지 않는 에이전트입니다.');
+  const local=p.provider==='local',provider=providers[p.provider];if(!local&&!provider)throw new Error('지원하지 않는 에이전트입니다.');
+  if(local&&(p.mode!=='chat'||p.images?.length))throw new Error('로컬 모델은 대화 전용입니다.');
   const runId=String(p.runId||'');if(!/^[A-Za-z0-9-]{1,64}$/.test(runId)||runs.has(runId))throw new Error('에이전트 실행 ID가 올바르지 않습니다.');
   if(!/^[A-Za-z0-9_-]{1,80}$/.test(String(p.sessionId||'')))throw new Error('대화 ID가 올바르지 않습니다.');
   const prompt=String(p.prompt||'');if(!prompt||prompt.length>200000)throw new Error('에이전트에게 보낼 문맥이 비어 있거나 너무 깁니다.');
@@ -29,6 +31,12 @@ function start(p) {
   const send=(kind,data={})=>emit('agents.event',{runId,kind,...data});
   runs.set(runId,controller);
   (async()=>{
+    if(local){
+      send('status',{status:'working'});
+      const final=await runLocalModel(p.localProfile,prompt,signal);
+      if(signal.aborted)throw new Error('발언이 중지되었습니다.');
+      send('final',{text:final,sessionId:''});return;
+    }
     await provider.validate(member);
     if(signal.aborted)throw new Error('발언이 중지되었습니다.');
     const result=await provider.run({room,member,prompt,images,signal,
@@ -62,6 +70,7 @@ async function action(method,p={}) {
       });
       providerChecks=task.catch(()=>{});return task;
     }
+    case 'agents.local.models':return {models:await listLocalModels(p.baseUrl)};
     case 'agents.run':return start(p);
     case 'agents.stop':return stop(p.runId);
     case 'agents.stopAll':for(const controller of runs.values())controller.abort();return {ok:true};
