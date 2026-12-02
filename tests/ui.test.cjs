@@ -65,7 +65,7 @@ test('text size restores natively, saves explicitly and preserves the conversati
   select.value=String(size);select.dispatchEvent(new w.Event('change'));await tick();
   assert.equal(saved,size);assert.equal(d.documentElement.dataset.textSize,String(size));assert.equal(select.disabled,false);
  }
- assert.equal(d.getElementById('prompt').value,'unsent draft');assert.equal(d.querySelector('[data-id="keep"]').textContent,'keep me');
+ assert.equal(d.getElementById('prompt').value,'unsent draft');assert.equal(d.querySelector('[data-id="keep"] .user-message-text').textContent,'keep me');
  assert.equal(calls.some(c=>c.action==='chat.send'||c.action==='config.save'||c.action==='projects.select'),false);
  const reopened=setup({}, {textSize:saved});await tick();assert.equal(reopened.w.document.getElementById('text-size').value,String(saved));
 });
@@ -1092,7 +1092,7 @@ test('hides streamed, unknown and previous assistant tags when icons are off wit
  assert.equal(answer.querySelectorAll('.chat-character').length,0);
  assert.doesNotMatch(answer.textContent.replace(answer.querySelector('code').textContent,''),/\[\[icon:/);
  toggle.checked=true;toggle.dispatchEvent(new w.Event('change'));await tick();
- assert.match(answer.querySelector('.chat-character').src,/04-working\.png$/);
+ assert.ok(answer.querySelector('.chat-character').src.endsWith(C.chatIconUrl('working')));
  assert.equal(calls.filter(call=>call.action==='chat.icons.set').at(-1).args.enabled,true);
 });
 

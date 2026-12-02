@@ -953,7 +953,7 @@
           if(s[close-1]!=='`'&&s[close+ticks.length]!=='`')break;
           close+=ticks.length;
         }
-        if(close>=0){cells[cells.length-1]+=s.slice(i,close+ticks.length);i=close+ticks.length-1;continue;}
+        if(close>=0){cells[cells.length-1]+=s.slice(i,close+ticks.length).replace(/\\\|/g,'|');i=close+ticks.length-1;continue;}
         cells[cells.length-1]+=ticks;i=end-1;continue;
       }
       if(ch==='|'){hasPipe=true;lastSeparator=i;cells.push('');}
