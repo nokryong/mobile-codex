@@ -175,6 +175,7 @@ public final class Engine {
         long workTime() {
             return workMs + (workStarted < 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - workStarted));
         }
+        boolean clockRunning() { return workStarted >= 0 && !workEnded; }
         void setStatus(String next) {
             if (!workEnded) {
                 if ("waiting".equals(next) || "approval".equals(next)) {
@@ -199,7 +200,7 @@ public final class Engine {
         JSONArray codexCallers = new JSONArray().put("user");
         final Map<String, AgentTurn> active = new LinkedHashMap<>();
         JSONArray context;
-        int codexFrom = -1; boolean cancelled, codexRunning, initialDispatch = true;
+        int codexFrom = -1; boolean cancelled, codexRunning, initialDispatch = true, failed;
         String current = "", model = "", effort = "", codexCursor = "", writer = "";
         JSONArray invitedImages;
         GroupRun(String local) { this.local = local; }
@@ -207,6 +208,13 @@ public final class Engine {
     private record AgentConsent(GroupRun group, AgentTurn turn, JSONObject params, Reply reply) {}
     private final ArrayDeque<AgentConsent> agentConsents = new ArrayDeque<>();
     private volatile GroupRun group;
+    // Only explicitly armed queues may run automatically in this process.
+    // Restored queues require a user action; a crashed delivery is never replayed.
+    private final Set<String> armedChatQueues = new HashSet<>();
+    private static final int MAX_QUEUED_MESSAGES = 20;
+    private static final int MAX_INVOCATIONS = 200;
+    private record CodexInvocation(String id, String turnId, long started) {}
+    private final Map<String, CodexInvocation> codexInvocations = new HashMap<>();
     private Approval agentApproval;
     private AgentConsent activeAgentConsent;
     private String addAccountRestoreKey = "";
@@ -327,6 +335,7 @@ public final class Engine {
             "messageHistory", messageHistory(active == null ? null : active.optJSONArray("messages"), snapshotMessageStart()),
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(),
+            "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
             "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
@@ -872,6 +881,9 @@ public final class Engine {
                         send(args.optString("text", ""), args.optString("model", ""), args.optString("effort", ""),
                         args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"),
                         args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro")); reply.complete(obj("ok", true), null); }
+                    case "chat.queue.add" -> { queueChat(args); reply.complete(snapshot(), null); }
+                    case "chat.queue.remove" -> { removeQueuedChat(args); reply.complete(snapshot(), null); }
+                    case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId, true); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
                     case "chat.history" -> reply.complete(history(args), null);
                     case "chat.pro.prepare" -> reply.complete(preparePro(args), null);
                     case "chat.pro.complete" -> reply.complete(completePro(args), null);
@@ -895,6 +907,7 @@ public final class Engine {
                         if (pendingConsultation != null && pendingConsultation.localThread.equals(threadId))
                             finishConsultation(pendingConsultation, "cancelled", t("사용자가 Pro 문의를 취소했습니다."), null);
                         consultGrants.remove(threadId);
+                        armedChatQueues.remove(threadId);
                         GroupRun run = group;
                         if (run != null && run.local.equals(threadId)) cancelGroup(run);
                         else if (!turnId.isEmpty()) call("turn/interrupt", obj("threadId", activeCodexThreadId(), "turnId", turnId));
@@ -991,6 +1004,8 @@ public final class Engine {
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex 연결이 종료되어 Pro 문의를 완료하지 못했습니다."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
+        armedChatQueues.clear();
+        for (String local : new ArrayList<>(codexInvocations.keySet())) finishCodexInvocation(local, "", "interrupted");
         runningTurns.clear();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject value = sessions.optJSONObject(i);
@@ -1613,6 +1628,110 @@ public final class Engine {
         if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
         if (args.has("workspaceKey")) requireScope(args);
     }
+    // Durable, text-only FIFO. Attachments and capabilities must be sent using
+    // the normal composer: never silently drop a file or replay a tool grant.
+    private JSONArray queuedChats(JSONObject owner) {
+        JSONArray q = owner == null ? null : owner.optJSONArray("queuedMessages");
+        return q == null ? new JSONArray() : q;
+    }
+    private JSONArray queuedMessagesView() {
+        JSONArray out = new JSONArray(), q = queuedChats(active);
+        for (int i=0;i<q.length();i++) {
+            JSONObject row=q.optJSONObject(i);
+            if(row!=null) out.put(obj("id",row.optString("id"),"text",row.optString("text"),
+                "status","queued".equals(row.optString("status"))?"queued":"uncertain","createdAt",row.optLong("createdAt")));
+        }
+        return out;
+    }
+    private void requireQueueScope(JSONObject args) throws IOException {
+        if (active == null || !args.has("expectedThreadId") || !args.has("workspaceKey")
+            || !threadId.equals(args.optString("expectedThreadId")) || !documents.key().equals(active.optString("workspaceKey")))
+            throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+        requireChatScope(args);
+    }
+    private void saveQueue(JSONObject owner, JSONArray next) throws Exception {
+        JSONArray previous = owner.optJSONArray("queuedMessages");
+        owner.put("queuedMessages",next);
+        try { persistSessions(sessions); }
+        catch (Exception error) { if(previous==null)owner.remove("queuedMessages");else owner.put("queuedMessages",previous); throw error; }
+    }
+    private void queueChat(JSONObject args) throws Exception {
+        requireQueueScope(args);
+        if (!groupRunning(threadId)) throw new IOException(t("그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요."));
+        String text=args.optString("text").trim(), model=args.optString("model").trim();
+        if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new IOException(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
+        if (args.optBoolean("consultPro")) throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
+        for(String key:List.of("attachments","skills","mentions")) {
+            JSONArray a=args.optJSONArray(key);
+            if(a!=null&&a.length()>0)throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
+        }
+        String id=args.optString("queueId");
+        if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new IOException(t("잘못된 대기열 요청입니다."));
+        JSONArray next=new JSONArray(queuedChats(active).toString());
+        for(int i=0;i<next.length();i++) {
+            JSONObject old=next.getJSONObject(i);
+            if(id.equals(old.optString("id"))) {
+                if(!text.equals(old.optString("text")))throw new IOException(t("잘못된 대기열 요청입니다."));
+                return;
+            }
+        }
+        if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("대기열이 가득 찼습니다."));
+        next.put(obj("id",id,"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
+            "chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled),"createdAt",System.currentTimeMillis(),"status","queued",
+            "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
+            "approvalMode",approvalMode,"participants",agentsView().toString()));
+        saveQueue(active,next); armedChatQueues.add(threadId); publish();
+    }
+    private void removeQueuedChat(JSONObject args) throws Exception {
+        requireQueueScope(args);
+        JSONArray old=queuedChats(active), next=new JSONArray(); boolean found=false;
+        for(int i=0;i<old.length();i++){JSONObject row=old.getJSONObject(i);if(args.optString("id").equals(row.optString("id")))found=true;else next.put(row);}
+        if(!found)throw new IOException(t("대기 메시지를 찾을 수 없습니다."));
+        saveQueue(active,next); if(next.length()==0)armedChatQueues.remove(threadId); publish();
+    }
+    private void dispatchQueuedChat(String local, boolean manual) throws Exception {
+        if(!armedChatQueues.contains(local))return;
+        if(active==null||!local.equals(threadId)||!local.equals(active.optString("id"))) { armedChatQueues.remove(local); return; }
+        ensureEngineIdle();
+        JSONArray before=queuedChats(active);
+        if(before.length()==0){armedChatQueues.remove(local);return;}
+        JSONObject first=before.getJSONObject(0);
+        if(!"queued".equals(first.optString("status")))throw new IOException(t("전송 여부가 불확실한 대기 메시지를 확인해 주세요."));
+        if(!documents.key().equals(first.optString("workspaceKey"))||!documents.key().equals(active.optString("workspaceKey"))
+            ||!accountProfiles.activeKey().equals(first.optString("accountKey"))
+            ||!permissionMode.equals(first.optString("permissions"))||!approvalMode.equals(first.optString("approvalMode"))
+            ||!agentsView().toString().equals(first.optString("participants")))
+            throw new IOException(t("계정, 권한 또는 참가자가 변경되어 대기열을 중단했습니다."));
+        // Write the delivery marker BEFORE the RPC. If a crash or timeout
+        // obscures the outcome, the record remains uncertain, never auto-retried.
+        JSONArray dispatching=new JSONArray(before.toString());
+        dispatching.getJSONObject(0).put("status","dispatching");
+        saveQueue(active,dispatching); publish();
+        String id=first.optString("id");
+        try {
+            setChatIconsEnabled(first.optBoolean("chatIconsEnabled",chatIconsEnabled));
+            send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false);
+            JSONObject owner=session(local);
+            if(owner==null)throw new IOException(t("대화를 찾을 수 없습니다."));
+            JSONArray q=queuedChats(owner), remaining=new JSONArray();
+            for(int i=0;i<q.length();i++)if(!id.equals(q.getJSONObject(i).optString("id")))remaining.put(q.get(i));
+            saveQueue(owner,remaining);
+            if(remaining.length()==0)armedChatQueues.remove(local);
+            publish();
+        } catch(Exception error) {
+            armedChatQueues.remove(local);
+            // The saved dispatching marker is already a safe, non-replayable state.
+            publish(); throw error;
+        }
+    }
+    private void drainQueuedChat(String local) {
+        if(!armedChatQueues.contains(local))return;
+        try { dispatchQueuedChat(local,false); }
+        catch(Exception e) {
+            armedChatQueues.remove(local); publish();
+            error("chat.send",obj("threadId",local,"message",unwrap(e).getMessage()),e);
+        }
+    }
     /** Fetch older local display history without exposing another thread or an overlapping cursor item. */
     private JSONObject history(JSONObject args) throws IOException {
         // JSONObject#getString throws checked JSONException. Validate the wire
@@ -1654,6 +1773,12 @@ public final class Engine {
         if (!busy || turnId.isEmpty() || !turnId.equals(args.optString("expectedTurnId"))) throw new IOException(t("진행 중인 작업이 변경되거나 종료되었습니다. 새 메시지로 보내 주세요."));
         JSONArray input = input(text, args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"));
         GroupRun interruptedGroup = group;
+        boolean keepPeers=args.optBoolean("keepPeers");
+        if(keepPeers && interruptedGroup!=null && interruptedGroup.local.equals(threadId)) {
+            List<String> recipients=AgentGroup.mentions(text,AgentGroup.participants(active));
+            if(!interruptedGroup.codexRunning || recipients.stream().anyMatch(id->!AgentGroup.CODEX.equals(id)))
+                throw new IOException(t("즉시 추가 지시는 현재 Codex 작업에만 보낼 수 있습니다."));
+        }
         if (interruptedGroup != null && interruptedGroup.local.equals(threadId)) {
             Set<String> alreadySent = new HashSet<>();
             for (int i = 0; i < interruptedGroup.context.length(); i++) alreadySent.add(interruptedGroup.context.optJSONObject(i).optString("id"));
@@ -1673,7 +1798,8 @@ public final class Engine {
         active.getJSONArray("messages").put(message);
         if (interruptedGroup != null && interruptedGroup.local.equals(threadId)) {
             active.put("codexCursorId", message.optString("id"));
-            cancelGroup(interruptedGroup, false);
+            if(keepPeers) interruptedGroup.codexCursor=message.optString("id");
+            else cancelGroup(interruptedGroup, false);
         }
         persist(); publish();
     }
@@ -2070,7 +2196,10 @@ public final class Engine {
             }
             if (turn != null) {
                 String startedTurn = turn.optString("id", "");
-                if (!startedTurn.isBlank()) runningTurns.put(targetLocal, startedTurn);
+                if (!startedTurn.isBlank()) {
+                    runningTurns.put(targetLocal, startedTurn);
+                    startCodexInvocation(targetLocal,startedTurn,new JSONArray().put("user"));
+                }
                 if (consultation != null) consultation.turnId = startedTurn;
             }
             if (consultation != null) consultGrants.put(targetLocal, consultation);
@@ -2332,7 +2461,12 @@ public final class Engine {
                 target.put("turnDiff", p.optString("diff")); persist(); publish();
             } else if (method.equals("turn/started")) {
                 JSONObject turn = p.optJSONObject("turn"); String started = turn == null ? "" : turn.optString("id");
-                if (!eventThreadId.isBlank() && !started.isBlank()) runningTurns.put(eventThreadId, started);
+                if (!eventThreadId.isBlank() && !started.isBlank()) {
+                    runningTurns.put(eventThreadId, started);
+                    GroupRun currentGroup=group;
+                    startCodexInvocation(eventThreadId,started,currentGroup!=null&&currentGroup.local.equals(eventThreadId)?currentGroup.codexCallers:new JSONArray().put("user"));
+                    persist();
+                }
                 ConsultGrant grant = consultGrants.get(eventThreadId);
                 if (grant != null && grant.turnId.isBlank()) grant.turnId = started;
                 syncCurrentTurn(); publish();
@@ -2352,6 +2486,8 @@ public final class Engine {
                 boolean interrupted = "interrupted".equals(completionStatus);
                 JSONObject error = turn == null ? null : turn.optJSONObject("error");
                 boolean failed = !interrupted && ("failed".equals(completionStatus) || error != null);
+                finishCodexInvocation(eventThreadId,completedId,interrupted?"interrupted":failed?"failed":"completed");
+                if(interrupted||failed)armedChatQueues.remove(eventThreadId);
                 if (currentThread && (interrupted || failed)) status = interrupted ? t("작업 중지됨") : t("작업 실패");
                 if (target != null && !eventThreadId.isBlank() && !completedId.isBlank() && completedId.equals(runningId)
                         && "completed".equals(completionStatus) && error == null)
@@ -2451,7 +2587,12 @@ public final class Engine {
         }
         JSONObject m = obj("id", id, "role", "assistant", "text", "");
         GroupRun run = group;
-        if (run != null && run.codexRunning && run.local.equals(active.optString("id"))) m.put("callers", run.codexCallers);
+        CodexInvocation invocation=codexInvocations.get(active.optString("id"));
+        if(invocation!=null) {
+            m.put("invocationId",invocation.id());
+            JSONObject record=invocationRecord(active,invocation.id());
+            if(record!=null)m.put("callers",record.optJSONArray("callers"));
+        } else if (run != null && run.codexRunning && run.local.equals(active.optString("id"))) m.put("callers", run.codexCallers);
         messages.put(m); return m;
     }
     private void onRequest(Object id, String method, JSONObject p) { onRequest(rpc, id, method, p); }
@@ -2752,14 +2893,75 @@ public final class Engine {
         }
         return out;
     }
+    private JSONObject invocationRecord(JSONObject owner,String id) {
+        JSONArray rows=owner==null?null:owner.optJSONArray("invocations");
+        if(rows!=null)for(int i=rows.length()-1;i>=0;i--){JSONObject row=rows.optJSONObject(i);if(row!=null&&id.equals(row.optString("id")))return row;}
+        return null;
+    }
+    private void recordInvocation(JSONObject owner,String id,String agent,JSONArray callers) {
+        if(owner==null||invocationRecord(owner,id)!=null)return;
+        JSONArray rows=owner.optJSONArray("invocations"), next=new JSONArray();
+        if(rows!=null)for(int i=Math.max(0,rows.length()-MAX_INVOCATIONS+1);i<rows.length();i++)next.put(rows.opt(i));
+        String accountKey=AgentGroup.CODEX.equals(agent)?accountProfiles.activeKey():"";
+        next.put(obj("id",id,"agent",agent,"accountKey",accountKey,"callers",callers,"startedAt",System.currentTimeMillis(),"status","running"));
+        try{owner.put("invocations",next);}catch(Exception ignored){}
+    }
+    private void finishInvocation(JSONObject owner,String id,String outcome,long ms) {
+        JSONObject row=invocationRecord(owner,id);
+        if(row!=null&&"running".equals(row.optString("status")))try{row.put("status",outcome).put("workMs",Math.max(0,ms));}catch(Exception ignored){}
+    }
+    private void startCodexInvocation(String local,String remoteTurn,JSONArray callers) {
+        if(local.isBlank()||remoteTurn.isBlank())return;
+        CodexInvocation old=codexInvocations.get(local);
+        if(old!=null&&remoteTurn.equals(old.turnId()))return;
+        if(old!=null)finishCodexInvocation(local,old.turnId(),"unknown");
+        JSONObject owner=session(local);if(owner==null)return;
+        String id=UUID.randomUUID().toString();
+        recordInvocation(owner,id,AgentGroup.CODEX,callers);
+        codexInvocations.put(local,new CodexInvocation(id,remoteTurn,SystemClock.elapsedRealtime()));
+    }
+    private void finishCodexInvocation(String local,String remoteTurn,String outcome) {
+        CodexInvocation row=codexInvocations.get(local);
+        if(row==null||(!remoteTurn.isBlank()&&!remoteTurn.equals(row.turnId())))return;
+        codexInvocations.remove(local);
+        JSONObject owner=session(local);
+        long ms=Math.max(0,SystemClock.elapsedRealtime()-row.started());
+        finishInvocation(owner,row.id(),outcome,ms);
+        JSONArray messages=owner==null?null:owner.optJSONArray("messages");
+        if(messages!=null)for(int i=messages.length()-1;i>=0;i--){
+            JSONObject message=messages.optJSONObject(i);
+            if(message!=null&&row.id().equals(message.optString("invocationId"))){try{message.put("workMs",ms).put("workClock","elapsed");}catch(Exception ignored){}break;}
+        }
+    }
+    private Object codexClockView(String local) {
+        CodexInvocation row=codexInvocations.get(local);
+        return row==null?JSONObject.NULL:obj("ms",Math.max(0,SystemClock.elapsedRealtime()-row.started()),"running",true);
+    }
+    private JSONArray invocationView() {
+        JSONArray out=new JSONArray(), rows=active==null?null:active.optJSONArray("invocations");
+        if(rows==null)return out;
+        GroupRun run=group;
+        CodexInvocation codex=codexInvocations.get(threadId);
+        for(int i=rows.length()-1;i>=0;i--){
+            JSONObject original=rows.optJSONObject(i);if(original==null)continue;
+            JSONObject row=(JSONObject)uiJsonCopy(original);
+            if("running".equals(row.optString("status"))){
+                String id=row.optString("id");
+                boolean live=codex!=null&&codex.id().equals(id)||run!=null&&run.local.equals(threadId)&&run.active.containsKey(id);
+                if(!live)try{row.put("status","unknown");}catch(Exception ignored){}
+            }
+            out.put(row);
+        }
+        return out;
+    }
     private Object agentRunView() {
         GroupRun run = group;
         if (run == null || threadId.isBlank() || !run.local.equals(threadId)) return JSONObject.NULL;
         JSONArray queue = new JSONArray(); for (String next : run.queue) queue.put(next);
-        JSONArray active = new JSONArray(); JSONObject states = obj();
-        if (run.codexRunning) { active.put(AgentGroup.CODEX); try { states.put(AgentGroup.CODEX, "responding"); } catch (Exception ignored) {} }
-        for (AgentTurn turn : run.active.values()) { active.put(turn.id); try { states.put(turn.id, turn.status); } catch (Exception ignored) {} }
-        return obj("current", run.current, "active", active, "states", states, "queue", queue);
+        JSONArray active = new JSONArray(); JSONObject states = obj(), clocks=obj();
+        if (run.codexRunning) { active.put(AgentGroup.CODEX); try { states.put(AgentGroup.CODEX, "responding"); clocks.put(AgentGroup.CODEX,codexClockView(run.local)); } catch (Exception ignored) {} }
+        for (AgentTurn turn : run.active.values()) { active.put(turn.id); try { states.put(turn.id, turn.status); clocks.put(turn.id,obj("ms",turn.workTime(),"running",turn.clockRunning())); } catch (Exception ignored) {} }
+        return obj("current", run.current, "active", active, "states", states, "queue", queue,"clocks",clocks);
     }
     /** Invites, reconfigures or removes agents of the open chat (or of the next new chat). */
     private void setAgents(JSONArray changes) throws Exception {
@@ -2830,6 +3032,7 @@ public final class Engine {
     private void codexAnswered(GroupRun run, JSONObject session, boolean stopped) {
         if (group != run) return;
         run.codexRunning = false;
+        if(stopped)run.failed=true;
         try {
             if (!stopped) {
                 JSONArray messages = session.getJSONArray("messages");
@@ -2898,10 +3101,10 @@ public final class Engine {
             run.codexFrom = messages.length() - 1; run.codexCursor = lastMessageId(run.context);
             JSONObject turn = call("turn/start", params).optJSONObject("turn");
             String started = turn == null ? "" : turn.optString("id");
-            if (!started.isBlank()) runningTurns.put(threadId, started);
+            if (!started.isBlank()) { runningTurns.put(threadId, started); startCodexInvocation(threadId,started,callers); }
             run.codexRunning = true;
         } catch (Exception e) {
-            run.codexRunning = false;
+            run.codexRunning = false; run.failed=true;
             error("chat.send", obj("threadId", run.local, "message", t("Codex가 이어서 답하지 못했습니다: ") + unwrap(e).getMessage()), e);
         }
     }
@@ -2923,6 +3126,8 @@ public final class Engine {
             "text", "", "status", "streaming", "createdAt", System.currentTimeMillis(), "callers", callers);
         AgentTurn turn = new AgentTurn(id, message, lastMessageId(run.context));
         run.active.put(turn.runId, turn);
+        recordInvocation(owner,turn.runId,id,callers);
+        try { message.put("invocationId",turn.runId); } catch (Exception ignored) {}
         try {
             if (!mode.equals("chat")) {
                 if (key.isBlank()) throw new IOException(t("작업 폴더가 없는 대화입니다. 참가자 설정에서 권한을 '대화만'으로 바꿔 주세요."));
@@ -2943,6 +3148,7 @@ public final class Engine {
                 });
         } catch (Exception e) {
             try { owner.getJSONArray("messages").put(message); message.put("status", "error").put("error", unwrap(e).getMessage()); } catch (Exception ignored) {}
+            run.failed=true;
             endAgentTurn(run, turn);
         }
     }
@@ -2978,6 +3184,7 @@ public final class Engine {
                     persist(); publish(); advanceGroup(run);
                 }
                 case "error" -> {
+                    run.failed=true;
                     message.put("status", data.optBoolean("interrupted") ? "interrupted" : "error").put("error", data.optString("message"));
                     appendAgentMessage(owner, turn); endAgentTurn(run, turn);
                     persist(); publish(); advanceGroup(run);
@@ -2988,6 +3195,8 @@ public final class Engine {
     }
     private void endAgentTurn(GroupRun run, AgentTurn turn) {
         turn.finishWork();
+        String outcome=switch(turn.message.optString("status")){case "complete"->"completed";case "interrupted"->"interrupted";default->"failed";};
+        finishInvocation(session(run.local),turn.runId,outcome,turn.workTime());
         roomLeases.remove(turn.runId); run.active.remove(turn.runId);
         if (run.writer.equals(turn.runId)) run.writer = "";
         if (roomCommand != null && turn.runId.equals(roomCommandRunId)) roomCommand.destroy();
@@ -2997,14 +3206,16 @@ public final class Engine {
     private void finishGroup(GroupRun run) {
         if (group != run) return;
         group = null; drainAgentConsents();
+        if(run.failed)armedChatQueues.remove(run.local);
         syncCurrentTurn(); persist(); publish(); stopServiceIfIdle();
+        if(armedChatQueues.contains(run.local))io.execute(()->drainQueuedChat(run.local));
     }
     /** User intervention revokes every live lease and all queued/chained turns. */
     private void cancelGroup(GroupRun run) {
         cancelGroup(run, true);
     }
     private void cancelGroup(GroupRun run, boolean interruptCodex) {
-        run.cancelled = true; run.queue.clear(); run.queueCallers.clear();
+        run.cancelled = true; run.queue.clear(); run.queueCallers.clear(); armedChatQueues.remove(run.local);
         if (interruptCodex && run.codexRunning) {
             String running = runningTurns.getOrDefault(run.local, "");
             JSONObject owner = session(run.local);
