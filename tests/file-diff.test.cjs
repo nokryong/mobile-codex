@@ -85,7 +85,7 @@ test('diff preview renders markup as text and shows hunk ranges and truncation n
   try{
     const w=dom.window;w.eval(fs.readFileSync(root+'ui-core.js','utf8'));
     const app=fs.readFileSync(root+'app.js','utf8'),start=app.indexOf('  function showFileDiff(before, after) {'),end=app.indexOf('\n  async function previewChange',start);
-    w.eval('const C=window.UiCore,$=id=>document.getElementById(id),t=text=>text;function node(tag,text,cls){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;}\n'+app.slice(start,end)+'\nwindow.previewTest=showFileDiff;');
+    w.eval('const C=window.UiCore,$=id=>document.getElementById(id),t=text=>text,selectedChange=null;function node(tag,text,cls){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;}\n'+app.slice(start,end)+'\nwindow.previewTest=showFileDiff;');
     w.previewTest('before\n','<img src=x onerror=alert(1)>\n');
     const box=w.document.getElementById('change-diff');assert.equal(box.querySelector('img'),null);assert.match(box.textContent,/@@ -1,1 \+1,1 @@/);assert.match(box.textContent,/<img src=x onerror=alert\(1\)>/);
     w.previewTest(Array(6000).fill('before').join('\n'),Array(6000).fill('after').join('\n'));

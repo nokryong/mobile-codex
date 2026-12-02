@@ -67,4 +67,73 @@ public class ChangeReviewTest {
         Files.delete(root.toPath().resolve("한 글[1].txt")); JSONObject p=changes.preview(root,"한 글[1].txt"); assertFalse(p.getBoolean("afterExists")); changes.restore(root,p.getString("token"));
         assertEquals("original\n",readText(root.toPath().resolve("한 글[1].txt")));
     }
+    @Test public void partialStageUnstageAndRevertLeaveOtherHunksIntact() throws Exception {
+        String path="multi.txt";
+        StringBuilder base=new StringBuilder();for(int i=1;i<=40;i++)base.append("line ").append(i).append('\n');
+        String initial=base.toString();write(path,initial);git("add","--",path);git("commit","-m","multi");
+        String modified=initial.replace("line 2\n","first edit\n").replace("line 35\n","second edit\n");
+        write(path,modified);
+        JSONObject hunks=changes.hunks(root,path,"unstaged");
+        assertEquals(2,hunks.getJSONArray("hunks").length());
+        String first=hunks.getJSONArray("hunks").getJSONObject(0).getString("token");
+        String stale=hunks.getJSONArray("hunks").getJSONObject(1).getString("token");
+        changes.applyHunk(root,first,"stage");
+        assertEquals(initial.replace("line 2\n","first edit\n").trim(),git("show",":"+path));
+        assertEquals(modified,readText(root.toPath().resolve(path)));
+        assertThrows(IOException.class,()->changes.applyHunk(root,stale,"stage"));
+        JSONObject staged=changes.hunks(root,path,"staged");
+        changes.applyHunk(root,staged.getJSONArray("hunks").getJSONObject(0).getString("token"),"unstage");
+        assertEquals(initial.trim(),git("show",":"+path));
+        JSONObject next=changes.hunks(root,path,"unstaged");
+        JSONObject row=next.getJSONArray("hunks").getJSONObject(1);assertTrue(row.getBoolean("canRevert"));
+        JSONObject restored=changes.applyHunk(root,row.getString("token"),"revert");
+        assertEquals(initial.replace("line 2\n","first edit\n"),readText(root.toPath().resolve(path)));
+        assertEquals(initial.trim(),git("show",":"+path));
+        JSONObject backup=changes.previewBackup(root,restored.getString("backupId"));
+        changes.restore(root,backup.getString("token"));assertEquals(modified,readText(root.toPath().resolve(path)));
+    }
+    @Test public void hunkRevertRejectsFileChangesAndUnsupportedFiles() throws Exception {
+        write("한 글[1].txt","edit\n");
+        JSONObject preview=changes.hunks(root,"한 글[1].txt","unstaged");
+        String token=preview.getJSONArray("hunks").getJSONObject(0).getString("token");
+        write("한 글[1].txt","external\n");
+        assertThrows(IOException.class,()->changes.applyHunk(root,token,"revert"));
+        assertEquals("external\n",readText(root.toPath().resolve("한 글[1].txt")));
+        write("new.txt","new file\n");
+        assertEquals(0,changes.hunks(root,"new.txt","unstaged").getJSONArray("hunks").length());
+        assertThrows(IOException.class,()->changes.hunks(root,"../outside","unstaged"));
+    }
+    @Test public void worktreeUsesNewBranchAndDoesNotCopyDirtySourceOrOverwriteDestination() throws Exception {
+        String originalBranch=git("symbolic-ref","--short","HEAD");
+        String head=git("rev-parse","HEAD");
+        write("한 글[1].txt","dirty source\n");
+        File destination=temp.newFolder("worktree");
+        JSONObject made=ProjectWorktrees.create(root,destination,this::git);
+        assertEquals(head,made.getString("head"));
+        assertEquals("original\n",readText(destination.toPath().resolve("한 글[1].txt")));
+        assertEquals("dirty source\n",readText(root.toPath().resolve("한 글[1].txt")));
+        assertEquals(originalBranch,git("symbolic-ref","--short","HEAD"));
+        assertEquals(made.getString("branch"),new String(git(destination,List.of("symbolic-ref","--short","HEAD")),StandardCharsets.UTF_8).trim());
+        File occupied=temp.newFolder("occupied");writeText(occupied.toPath().resolve("keep.txt"),"keep");
+        assertThrows(IOException.class,()->ProjectWorktrees.create(root,occupied,this::git));
+        assertEquals("keep",readText(occupied.toPath().resolve("keep.txt")));
+        File nested=new File(root,"nested");assertTrue(nested.mkdir());
+        assertThrows(IOException.class,()->ProjectWorktrees.create(root,nested,this::git));
+    }
+    @Test public void localLinkResolutionStaysInsideGrantedRootAndNeverLaunches() throws Exception {
+        assertEquals("한 글[1].txt",LocalFileLink.relative(new File(root,"한 글[1].txt").getPath(),root));
+        assertEquals("src/file.js",LocalFileLink.relative("./src/file.js",root));
+        assertThrows(Exception.class,()->LocalFileLink.relative("../secret.txt",root));
+        assertThrows(IOException.class,()->LocalFileLink.relative(new File(temp.getRoot(),"outside.txt").getPath(),root));
+        assertThrows(IOException.class,()->LocalFileLink.relative(".git/config",root));
+        assertThrows(IOException.class,()->LocalFileLink.relative("file://host/a.txt",root));
+        Path outside=temp.newFile("secret").toPath();
+        Files.createSymbolicLink(root.toPath().resolve("link.txt"),outside);
+        assertThrows(IOException.class,()->LocalFileLink.relative("link.txt",root));
+        assertTrue(LocalFileLink.viewable("src/main.py"));
+        assertTrue(LocalFileLink.viewable("image.webp"));
+        assertFalse(LocalFileLink.viewable("install.apk"));
+        assertFalse(LocalFileLink.viewable("program.exe"));
+    }
+
 }

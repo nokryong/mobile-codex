@@ -20,7 +20,7 @@ test('renders exact names, filename aliases, and semantic categories at 128px', 
   assert.equal(images[0].alt, '해냈다');
   assert.equal(images[1].alt, '대기중');
   assert.equal(images[2].alt, '주인님?');
-  assert.match(images[0].src, /https:\/\/chatgpt\.com\/__mobile_codex_icons__\/06-done\.png$/);
+  assert.match(images[0].src, /https:\/\/chatgpt\.com\/__mobile_codex_icons__\/new\/04\.png$/);
   assert.equal(images[0].style.width, '');
   assert.match(w.document.getElementById('mc-chat-icon-renderer-style').textContent, /width:128px/);
 });
@@ -103,4 +103,9 @@ test('continues observing after the document body is replaced',async()=>{
  const w=setup('<main></main>'),d=w.document,body=d.createElement('body');
  body.innerHTML='<main>'+currentTurn+'</main>';d.body.replaceWith(body);await tick();
  assert.equal(d.querySelectorAll('.mc-chat-icon img').length,1);
+});
+
+test('CodePet emote syntax renders the new GPT pack',()=>{
+ const w=setup('<div data-message-author-role="assistant">[[CODEPET_EMOTE:검토완료]] [[icon:몰루]]</div>');
+ assert.deepEqual([...w.document.querySelectorAll('.mc-chat-icon img')].map(x=>x.getAttribute('src').split('/').at(-1)),['01.webp','12.webp']);
 });

@@ -9,7 +9,7 @@ import java.nio.file.*;
 import java.util.*;
 import static dev.mobilecodex.app.core.Json.*;
 
-/** Local file previews with compare-before-restore and durable recovery copies. Never changes Git's index. */
+/** Local file and hunk previews. Full-file restores keep the index; explicit hunk stage/unstage changes only the index. */
 public final class ChangeReview {
     public interface Runner { byte[] run(File directory, List<String> args) throws Exception; }
     private static final int LIMIT = 8 * 1024 * 1024;
@@ -46,6 +46,141 @@ public final class ChangeReview {
             }
         }
         return remember(root, path, current, original, head, t("HEAD 내용으로 복원"));
+    }
+    // Git supplies every patch byte. UI receives only an opaque token and text.
+    // Unlike the HEAD comparison, these hunks are relative to the index (or HEAD).
+    private record HunkPreview(File root,String path,String kind,String head,String digest,String patch,String body,long time) {}
+    private final LinkedHashMap<String,HunkPreview> hunkPreviews=new LinkedHashMap<>();
+    private static final java.util.regex.Pattern HUNK=java.util.regex.Pattern.compile("^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@.*$");
+    private static final int MAX_PATCH=1024*1024,MAX_HUNKS=80;
+    private File hunkRoot(File root)throws Exception{
+        File canonical=root.getCanonicalFile();
+        String top=new String(git(canonical,"-c","core.fsmonitor=false","rev-parse","--show-toplevel"),StandardCharsets.UTF_8).replaceFirst("\\r?\\n$","");
+        if(!canonical.equals(new File(top).getCanonicalFile()))
+            throw new IOException(t("Git 저장소의 최상위 폴더를 선택해 주세요."));
+        return canonical;
+    }
+    private byte[] hunkDiff(File root,String path,String kind)throws Exception{
+        safe(root,path);
+        if(!Set.of("staged","unstaged").contains(kind))throw new IOException(t("잘못된 Git 변경 구분입니다."));
+        List<String> args=new ArrayList<>(List.of("-c","core.fsmonitor=false","-c","core.hooksPath=/dev/null","diff","--no-ext-diff","--no-textconv","--no-renames","--no-color","--full-index","--unified=3","--src-prefix=a/","--dst-prefix=b/","--output-indicator-new=+","--output-indicator-old=-","--output-indicator-context= "));
+        if(kind.equals("staged"))args.add("--cached");
+        args.add("--");args.add(path);
+        byte[] result=runner.run(root,args);
+        if(result.length>MAX_PATCH)throw new IOException(t("변경 구간이 너무 큽니다. 터미널에서 검토해 주세요."));
+        return result;
+    }
+    private static String strictText(byte[] bytes)throws CharacterCodingException{
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+    }
+    public JSONObject hunks(File root,String path,String kind)throws Exception{
+        root=hunkRoot(root);Path target=safe(root,path);
+        String revision=head(root);if(revision.isBlank())throw new IOException(t("첫 커밋이 있는 Git 프로젝트에서 변경 구간을 사용할 수 있습니다."));
+        byte[] raw=hunkDiff(root,path,kind);
+        // One current native preview set: bound cached patch memory and
+        // invalidate tokens whenever the user requests a different diff.
+        hunkPreviews.clear();
+        String digest=hash(raw);
+        JSONArray rows=new JSONArray();
+        if(raw.length==0)return obj("path",path,"kind",kind,"hunks",rows);
+        String diff=strictText(raw);String[] lines=diff.split("\n",-1);
+        int first=-1;
+        for(int i=0;i<lines.length;i++)if(HUNK.matcher(lines[i]).matches()){first=i;break;}
+        // Only ordinary tracked text modifications. Never apply mode changes,
+        // rename/copy, binary, symlink, new/deleted-file or multi-file patches.
+        if(first!=4||!lines[0].startsWith("diff --git ")||
+            !lines[1].matches("index [0-9a-f]+\\.\\.[0-9a-f]+ 100(?:644|755)")||
+            !lines[2].startsWith("--- ")||!lines[3].startsWith("+++ ")||
+            lines[2].equals("--- /dev/null")||lines[3].equals("+++ /dev/null"))
+            return obj("path",path,"kind",kind,"hunks",rows,"note",t("일반 텍스트 파일의 수정 구간만 지원합니다."));
+        String prefix=String.join("\n",Arrays.copyOfRange(lines,0,first))+"\n";
+        List<String> bodies=new ArrayList<>();
+        StringBuilder current=null;
+        for(int i=first;i<lines.length-1;i++){
+            String line=lines[i];
+            if(HUNK.matcher(line).matches()){
+                if(current!=null)bodies.add(current.toString());
+                current=new StringBuilder();
+            }else if(current==null||line.isEmpty()||" +-".indexOf(line.charAt(0))<0&&!line.equals("\\ No newline at end of file"))
+                throw new IOException(t("Git 변경 구간의 형식을 확인할 수 없습니다."));
+            current.append(line).append('\n');
+        }
+        if(current!=null)bodies.add(current.toString());
+        if(bodies.size()>MAX_HUNKS)throw new IOException(t("변경 구간이 너무 많습니다. 터미널에서 검토해 주세요."));
+        byte[] working=kind.equals("unstaged")?read(target):null;
+        for(String body:bodies){
+            String token=UUID.randomUUID().toString();
+            hunkPreviews.put(token,new HunkPreview(root,path,kind,revision,digest,prefix+body,body,System.currentTimeMillis()));
+            boolean canRevert=false;
+            if(working!=null&&working.length<=MAX_PATCH)try{reverseTextHunk(working,body);canRevert=true;}catch(Exception ignored){}
+            rows.put(obj("token",token,"text",body,"canRevert",canRevert));
+        }
+        return obj("path",path,"kind",kind,"hunks",rows);
+    }
+    /** Apply the reverse of one exact LF/UTF-8 hunk to the original bytes.
+     * Use the existing durable backup + compare-and-replace path for discards.
+     * No fuzzy matching, newline normalization or binary writes. */
+    static byte[] reverseTextHunk(byte[] bytes,String body)throws Exception{
+        if(bytes==null||bytes.length>LIMIT)throw new IOException("Unsupported hunk");
+        String text=strictText(bytes);
+        if(text.indexOf('\r')>=0||text.indexOf('\0')>=0||(!text.isEmpty()&&!text.endsWith("\n"))||body.contains("\\ No newline at end of file"))
+            throw new IOException("Unsupported hunk newline format");
+        String[] parts=body.split("\n",-1);
+        java.util.regex.Matcher header=HUNK.matcher(parts[0]);
+        if(!header.matches())throw new IOException("Invalid hunk");
+        int oldCount=header.group(2)==null?1:Integer.parseInt(header.group(2));
+        int newStart=Integer.parseInt(header.group(3)),newCount=header.group(4)==null?1:Integer.parseInt(header.group(4));
+        List<String> lines=new ArrayList<>();
+        if(!text.isEmpty())lines.addAll(Arrays.asList(text.substring(0,text.length()-1).split("\n",-1)));
+        int at=newCount==0?newStart:newStart-1;
+        if(at<0||at>lines.size()||newCount>lines.size()-at)throw new IOException("Stale hunk");
+        List<String> oldLines=new ArrayList<>(),newLines=new ArrayList<>();
+        for(int i=1;i<parts.length-1;i++){
+            String line=parts[i];if(line.isEmpty())throw new IOException("Invalid hunk");
+            char op=line.charAt(0);String content=line.substring(1);
+            if(content.indexOf('\r')>=0||content.indexOf('\0')>=0)throw new IOException("Unsupported hunk");
+            if(op==' '||op=='-')oldLines.add(content);
+            if(op==' '||op=='+')newLines.add(content);
+            if(op!=' '&&op!='-'&&op!='+')throw new IOException("Invalid hunk");
+        }
+        if(oldLines.size()!=oldCount||newLines.size()!=newCount||!lines.subList(at,at+newCount).equals(newLines))
+            throw new IOException("Stale hunk");
+        lines.subList(at,at+newCount).clear();lines.addAll(at,oldLines);
+        return (lines.isEmpty()?"":String.join("\n",lines)+"\n").getBytes(StandardCharsets.UTF_8);
+    }
+    public JSONObject applyHunk(File root,String token,String action)throws Exception{
+        HunkPreview h=hunkPreviews.get(token);
+        root=hunkRoot(root);
+        if(h==null||!h.root.equals(root)||System.currentTimeMillis()-h.time>300000)
+            throw new IOException(t("미리보기가 만료되었거나 프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        if(!h.head.equals(head(root))||!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))
+            throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
+        if(action.equals("revert")&&h.kind.equals("unstaged")){
+            byte[] expected=read(safe(root,h.path));
+            if(expected==null||expected.length>MAX_PATCH)throw new IOException(t("변경 구간이 너무 큽니다. 터미널에서 검토해 주세요."));
+            byte[] replacement=reverseTextHunk(expected,h.body);
+            JSONObject preview=remember(root,h.path,expected,replacement,h.head,t("선택한 변경 구간 되돌리기"));
+            if(!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
+            JSONObject result=restore(root,preview.getString("token"));
+            hunkPreviews.remove(token);
+            return result;
+        }
+        if(!(action.equals("stage")&&h.kind.equals("unstaged")||action.equals("unstage")&&h.kind.equals("staged")))
+            throw new IOException(t("잘못된 Git 변경 구분입니다."));
+        Files.createDirectories(backups.toPath());
+        Path patch=Files.createTempFile(backups.toPath(),"hunk-",".patch");
+        try{
+            Files.write(patch,h.patch.getBytes(StandardCharsets.UTF_8));
+            List<String> args=new ArrayList<>(List.of("-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","apply","--cached","--whitespace=nowarn"));
+            if(action.equals("unstage"))args.add("--reverse");
+            List<String> check=new ArrayList<>(args);check.add("--check");check.add("--");check.add(patch.toString());
+            runner.run(root,check);
+            if(!h.head.equals(head(root))||!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))
+                throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
+            args.add("--");args.add(patch.toString());runner.run(root,args);
+            hunkPreviews.remove(token);
+            return obj("ok",true,"path",h.path,"action",action);
+        }finally{Files.deleteIfExists(patch);}
     }
     private JSONObject remember(File root, String path, byte[] current, byte[] replacement, String head, String label) throws Exception {
         if ((current != null && current.length > LIMIT) || (replacement != null && replacement.length > LIMIT)) throw new IOException(t("8 MiB보다 큰 파일은 터미널에서 검토해 주세요."));

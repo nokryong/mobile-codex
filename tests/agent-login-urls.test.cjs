@@ -24,7 +24,7 @@ async function setup(t, provider = 'agy') {
     getState:() => ({agents:[], agentProviders:[{id:provider, state:'login_required'}]}),
     call:async (action, args) => { calls.push({action, args}); return {}; },
     toast:message => assert.equal(message, '로그인 주소를 복사했습니다.'),
-    getCharacters:() => [], usageGauge:() => w.document.createElement('div')
+    agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},getCharacters:() => [], usageGauge:() => w.document.createElement('div')
   });
   w.document.getElementById('account-' + provider + '-login').click();
   await tick();

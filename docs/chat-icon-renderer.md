@@ -1,22 +1,9 @@
 # Chat icon renderer
 
-`app/src/main/assets/chat-icon-renderer.js` adapts the icon vocabulary and category aliases from [`nokryong/ChatGPT-DCCon-Renderer-Optimized`](https://github.com/nokryong/ChatGPT-DCCon-Renderer-Optimized), pinned at commit `98e9aee413c2ff6a91531f46f4a92da008b19a95` (`userscript.js`).
+The legacy tag vocabulary originated in [ChatGPT-DCCon-Renderer-Optimized](https://github.com/nokryong/ChatGPT-DCCon-Renderer-Optimized). Built-in artwork now comes from [CodePet](https://github.com/nokryong/CodePet), pinned at dd174c8de850da016f3aa5258608a94c24626536; see [the migration](codepet-artwork-import.md).
 
-The original artwork source is the Firebase Storage bucket `mytaskmanager-cf059.appspot.com`. The Android WebView client serves only the 32 allowed filenames, loading public PNGs from that Firebase bucket, caching them privately for one day and falling back to the bundled icons at `https://chatgpt.com/__mobile_codex_icons__/<file>.png`; the renderer has no Firebase configuration, API key, remote request, blob URL, status storage, or conversation logging.
+Both `[[icon:태그]]` and `[[CODEPET_EMOTE:키]]` render in assistant prose. The 32 legacy states and filename aliases remain compatible with historical conversations. The official ChatGPT WebView image-only route serves bundled GPT artwork without remote Firebase downloads or old cache reads. The app uses GPT, Claude or Gemini art for each corresponding agent. Custom user-selected character packs keep their existing 32-state mapping.
 
-The renderer processes text only inside elements with `data-message-author-role="assistant"`. It preserves tokens in user messages, composer fields, and code-like elements. A failed image is replaced with its original `[[icon:...]]` token.
+The renderer skips user messages, composer fields and code-like elements. A failed official-web image restores the original token. Native routes validate the origin and only allow known image filenames.
 
-The 32 original PNGs remain in `icon-pack/gptchan`, pinned by
-`tests/chat-icons.sha256.json`. Bundled deployment assets are lossless WebP files;
-`web/chat-icons/manifest.json` maps the unchanged logical PNG URLs to them. Native
-routes return `image/webp` for bundled bytes and `image/png` for the existing
-remote PNG cache. Custom packs retain their own format and cache generation.
-The model-selected tags and the policy hiding tags when icons are off are unchanged.
-
-Install `tools/requirements-icons.txt` and run `python tools/optimize_chat_icons.py`
-to verify original hashes, derivative hashes, dimensions and exact RGBA pixels.
-Use `--generate` to rebuild only deployment assets and the derivative hash fixture.
-
-## Attribution
-
-Adapted at the repository owner's request from the source and artwork above. The upstream repository does not currently contain a separate license file. This records its origin without assigning a third-party license that was not supplied. The app source and original owner-contributed artwork retain the project notices.
+Run `python tools/optimize_chat_icons.py` to verify all 77 source Git blob hashes and image decoding.

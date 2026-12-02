@@ -1,0 +1,528 @@
+{
+  "sourceRepository": "nokryong/CodePet",
+  "sourceCommit": "dd174c8de850da016f3aa5258608a94c24626536",
+  "artwork": "new",
+  "characters": {
+    "gpt": {
+      "avatar": {
+        "file": "gpt/01.webp",
+        "cropInsetPercent": [
+          23,
+          19,
+          23,
+          27
+        ]
+      },
+      "emotes": {
+        "검토완료": {
+          "file": "gpt/01.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/검토완료.webp",
+          "gitBlobSha": "4d2c46fb570c3fd42e18f457edb1cf40266783d1"
+        },
+        "그건안돼": {
+          "file": "gpt/02.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/그건안돼.png",
+          "gitBlobSha": "c4459254a52ba3d87ee025315bfe36f9534a3e75"
+        },
+        "그정돈아님": {
+          "file": "gpt/03.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/그정돈아님.png",
+          "gitBlobSha": "81eafb002e37d5d0cfe4c032a5bc753e93ac5ace"
+        },
+        "좋은데": {
+          "file": "gpt/04.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/좋은데.png",
+          "gitBlobSha": "b16af4904cdff6707395afa2b5ac5156f5514ab5"
+        },
+        "내가볼게": {
+          "file": "gpt/05.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/내가볼게.webp",
+          "gitBlobSha": "bd154acc199035fccd89250dc567ce196c898d34"
+        },
+        "파일줘봐": {
+          "file": "gpt/06.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/파일줘봐.webp",
+          "gitBlobSha": "6f364cd892ea1ecce03f9f35eacc01fa8c91ce87"
+        },
+        "하트": {
+          "file": "gpt/07.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/하트.png",
+          "gitBlobSha": "0e226ec28b6e8b4c49cb757e9239e7dc5f4c703f"
+        },
+        "잠깐만": {
+          "file": "gpt/08.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/잠깐만.png",
+          "gitBlobSha": "bd7bd7816a12f9293e2a02e402b40aad01e44fd8"
+        },
+        "이건웃기네": {
+          "file": "gpt/09.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/이건웃기네.webp",
+          "gitBlobSha": "4fbc2aee1f9ddb95786f37287c44a3a510841deb"
+        },
+        "오류났다": {
+          "file": "gpt/10.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/오류났다.png",
+          "gitBlobSha": "4dc709506467a699e920f5b9a3dda074b375156b"
+        },
+        "수정완료": {
+          "file": "gpt/11.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/수정완료.webp",
+          "gitBlobSha": "8a271d90ab4408e53d988cd356831deff99b377d"
+        },
+        "몰루": {
+          "file": "gpt/12.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/몰루.webp",
+          "gitBlobSha": "d004a72d143e4d9974014cb1be4a18f8113b10b2"
+        },
+        "우헤헤": {
+          "file": "gpt/13.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/우헤헤.png",
+          "gitBlobSha": "08b89c0df359faeca605c474e812a3253984e30d"
+        },
+        "주인님": {
+          "file": "gpt/14.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gpt/주인님.webp",
+          "gitBlobSha": "d52f219002db0a08a399fac6cd673bd90a590fd3"
+        },
+        "멍청": {
+          "file": "gpt/15.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/멍청.png",
+          "gitBlobSha": "451ddcd237d1dbb2f77a5b87aa5705caee62e0c3"
+        },
+        "ㄹㅇ이가": {
+          "file": "gpt/16.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/ㄹㅇ이가.png",
+          "gitBlobSha": "3c299b49c66c57bb903a12e9891893cc0704b260"
+        },
+        "잘자": {
+          "file": "gpt/17.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/잘자.png",
+          "gitBlobSha": "aa410c80135396871da47634b5ab1102b9f633ea"
+        },
+        "개꿀쌉야르": {
+          "file": "gpt/18.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/개꿀쌉야르.png",
+          "gitBlobSha": "cb671b9c01bd760b7cc4cb8564a2683103b46464"
+        },
+        "엉엉슨": {
+          "file": "gpt/19.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/엉엉슨.png",
+          "gitBlobSha": "ff1656c26b1a34f52f9af82c7ab7b771297608d9"
+        },
+        "어흐": {
+          "file": "gpt/20.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/어흐.png",
+          "gitBlobSha": "47e5a5314f2f581a4537980dfa53028a90760693"
+        },
+        "요이": {
+          "file": "gpt/21.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/요이.png",
+          "gitBlobSha": "000c7305acf8f12fc99b9c20225b4a16d7859990"
+        },
+        "싸늘": {
+          "file": "gpt/22.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/싸늘.png",
+          "gitBlobSha": "bbae08e46f4ec978b5409afb09d2658f42ba2361"
+        },
+        "메롱": {
+          "file": "gpt/23.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/메롱.png",
+          "gitBlobSha": "46ddaa06ed22fe56d75fffb8f5d4e311570621d7"
+        },
+        "그건말이죠": {
+          "file": "gpt/24.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/그건말이죠.png",
+          "gitBlobSha": "8a5867eb61265157f46f98a9d5aef190f001715c"
+        },
+        "별눈로우앵글": {
+          "file": "gpt/25.png",
+          "sourcePath": "src/chat-icon/emoticons/gpt/별눈로우앵글.png",
+          "gitBlobSha": "1945dd75058818391218a72112aa3f54e954b234"
+        }
+      }
+    },
+    "claude": {
+      "avatar": {
+        "file": "claude/01.webp",
+        "cropInsetPercent": [
+          30,
+          24,
+          20,
+          26
+        ]
+      },
+      "emotes": {
+        "검토완료": {
+          "file": "claude/01.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/검토완료.webp",
+          "gitBlobSha": "7ea54323a9be954aeac4f9b7e0efefdb3150ea85"
+        },
+        "그건안돼": {
+          "file": "claude/02.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/그건안돼.png",
+          "gitBlobSha": "6e36ea9ba658b24f9e7f755cb5c4c6ec6a46564c"
+        },
+        "그정돈아님": {
+          "file": "claude/03.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/그정돈아님.png",
+          "gitBlobSha": "5e7bac1653cef2d20eadfd5cd05e488335142812"
+        },
+        "좋은데": {
+          "file": "claude/04.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/좋은데.png",
+          "gitBlobSha": "d91f8a113e9487d284050d4547e6c634ee3a4e35"
+        },
+        "내가볼게": {
+          "file": "claude/05.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/내가볼게.webp",
+          "gitBlobSha": "33ae46eea6d4aca43f4317fe1de3e36fff3706fc"
+        },
+        "파일줘봐": {
+          "file": "claude/06.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/파일줘봐.webp",
+          "gitBlobSha": "456f61dd04e66311b46e3283102075d304168ec9"
+        },
+        "하트": {
+          "file": "claude/07.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/하트.png",
+          "gitBlobSha": "8635c54085298b9623902c0b948287b4e2088553"
+        },
+        "잠깐만": {
+          "file": "claude/08.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/잠깐만.png",
+          "gitBlobSha": "e4fe53ddfae4dbef136c6d4908e44ce8d1408d66"
+        },
+        "이건웃기네": {
+          "file": "claude/09.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/이건웃기네.webp",
+          "gitBlobSha": "d83b481e827767dcb0e27664d4bbc32924969a5a"
+        },
+        "오류났다": {
+          "file": "claude/10.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/오류났다.png",
+          "gitBlobSha": "bb7a55e21a28fbe8c14945823a5f11491084da05"
+        },
+        "수정완료": {
+          "file": "claude/11.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/수정완료.webp",
+          "gitBlobSha": "94e24298c8bcf8840a58052d505a3add5b260c2b"
+        },
+        "몰루": {
+          "file": "claude/12.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/몰루.webp",
+          "gitBlobSha": "c0a81487203618523dac5062f6858a751522d38d"
+        },
+        "우헤헤": {
+          "file": "claude/13.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/우헤헤.png",
+          "gitBlobSha": "df0e5e40b8afef0e24209c8e9d3abcf9e17db57e"
+        },
+        "주인님": {
+          "file": "claude/14.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/claude/주인님.webp",
+          "gitBlobSha": "059cbb02b75f9acbc8899c7fa4aa9a8a4ed9166e"
+        },
+        "멍청": {
+          "file": "claude/15.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/멍청.png",
+          "gitBlobSha": "cd7cf8add1fac6c99d15608037fdc80629543619"
+        },
+        "ㄹㅇ이가": {
+          "file": "claude/16.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/ㄹㅇ이가.png",
+          "gitBlobSha": "5a3e71a8cdfa460e0a0fb4e029d12c61e7d5b167"
+        },
+        "잘자": {
+          "file": "claude/17.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/잘자.png",
+          "gitBlobSha": "f84f63f37a621739fcf2e15119ae0fcd79ba8bbc"
+        },
+        "개꿀쌉야르": {
+          "file": "claude/18.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/개꿀쌉야르.png",
+          "gitBlobSha": "5c8a5c10e5d072be78de940974e0eabe49566db9"
+        },
+        "엉엉슨": {
+          "file": "claude/19.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/엉엉슨.png",
+          "gitBlobSha": "f3e30be9df80f70d961868d24eabb46c4d5b3f7f"
+        },
+        "어흐": {
+          "file": "claude/20.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/어흐.png",
+          "gitBlobSha": "3f176567f5a7d0b013c2a4978be2c7d0d32d6fd4"
+        },
+        "요이": {
+          "file": "claude/21.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/요이.png",
+          "gitBlobSha": "7755def5d903a7a523663df92907269c4f4695e6"
+        },
+        "싸늘": {
+          "file": "claude/22.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/싸늘.png",
+          "gitBlobSha": "d9959d519c19cac61926cb63e015142be33f86bc"
+        },
+        "메롱": {
+          "file": "claude/23.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/메롱.png",
+          "gitBlobSha": "9b9194dac10555668a03a554308199c62176c85d"
+        },
+        "그건말이죠": {
+          "file": "claude/24.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/그건말이죠.png",
+          "gitBlobSha": "d9598dabb376888812c55649dd1f894eefd122db"
+        },
+        "별눈로우앵글": {
+          "file": "claude/25.png",
+          "sourcePath": "src/chat-icon/emoticons/claude/별눈로우앵글.png",
+          "gitBlobSha": "8b96cfc88412643857322ca39f926133bc06e7e2"
+        }
+      }
+    },
+    "gemini": {
+      "avatar": {
+        "file": "gemini/01.webp",
+        "cropInsetPercent": [
+          26,
+          25,
+          21,
+          22
+        ]
+      },
+      "emotes": {
+        "검토완료": {
+          "file": "gemini/01.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/검토완료.webp",
+          "gitBlobSha": "c98f6ec5526190d3c5cb044a633ca3dad563c5f3"
+        },
+        "그건안돼": {
+          "file": "gemini/02.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/그건안돼.png",
+          "gitBlobSha": "db93dd9dcf437c206c214a552cec6bea5d02d0f2"
+        },
+        "그정돈아님": {
+          "file": "gemini/03.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/그정돈아님.png",
+          "gitBlobSha": "3f261e5fba8f9951b45cb879ec44c4e3885a79fc"
+        },
+        "좋은데": {
+          "file": "gemini/04.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/좋은데.png",
+          "gitBlobSha": "6179936dabb60bd56f207eb988eb3f9093637cbf"
+        },
+        "내가볼게": {
+          "file": "gemini/05.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/내가볼게.webp",
+          "gitBlobSha": "d47d1097ad2444fcd09edd03fcc9099df74679b5"
+        },
+        "파일줘봐": {
+          "file": "gemini/06.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/파일줘봐.webp",
+          "gitBlobSha": "5a6465e8288a3269127a577a673e46d448d4da98"
+        },
+        "하트": {
+          "file": "gemini/07.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/하트.png",
+          "gitBlobSha": "a83b811529e705b2a83ac176391b81e7b2015474"
+        },
+        "잠깐만": {
+          "file": "gemini/08.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/잠깐만.png",
+          "gitBlobSha": "da1b5f398d01f6e1f70d54c98751ebdd4a27a76e"
+        },
+        "이건웃기네": {
+          "file": "gemini/09.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/이건웃기네.webp",
+          "gitBlobSha": "e0949fa380ad17837e66c5527b482fed402b8af8"
+        },
+        "오류났다": {
+          "file": "gemini/10.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/오류났다.png",
+          "gitBlobSha": "f86d1d530ee0029beedb996ca9a02e553c67f38f"
+        },
+        "수정완료": {
+          "file": "gemini/11.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/수정완료.webp",
+          "gitBlobSha": "350f9f58e101d81165e94cc3a26d7002340085e6"
+        },
+        "몰루": {
+          "file": "gemini/12.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/몰루.webp",
+          "gitBlobSha": "d2d25078bd4c170d83d0b4cfca3851ebd7327ddc"
+        },
+        "우헤헤": {
+          "file": "gemini/13.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/우헤헤.png",
+          "gitBlobSha": "3ed33fafc827cfff624930880f3f0a6da120a213"
+        },
+        "주인님": {
+          "file": "gemini/14.webp",
+          "sourcePath": "src/chat-icon/emoticons/new/gemini/주인님.webp",
+          "gitBlobSha": "2be3c0b786ae0d35e6976626fc54e149c04bc93a"
+        },
+        "멍청": {
+          "file": "gemini/15.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/멍청.png",
+          "gitBlobSha": "4139fabe9160ac239501c62874baef5243dce331"
+        },
+        "ㄹㅇ이가": {
+          "file": "gemini/16.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/ㄹㅇ이가.png",
+          "gitBlobSha": "e07a497d12077e9cd71064a31a529a13cc6dbfae"
+        },
+        "잘자": {
+          "file": "gemini/17.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/잘자.png",
+          "gitBlobSha": "1921bedcf3243d4910c0fa3bc95c567cd821ff31"
+        },
+        "개꿀쌉야르": {
+          "file": "gemini/18.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/개꿀쌉야르.png",
+          "gitBlobSha": "a24ae6eda99e03449a75d37903bff77dba4b8d6e"
+        },
+        "엉엉슨": {
+          "file": "gemini/19.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/엉엉슨.png",
+          "gitBlobSha": "28277db559d98160da61af5babe29465ebc5048a"
+        },
+        "어흐": {
+          "file": "gemini/20.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/어흐.png",
+          "gitBlobSha": "a98e9376f27452155815dcdcde9bf100e8b3770b"
+        },
+        "요이": {
+          "file": "gemini/21.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/요이.png",
+          "gitBlobSha": "247c79911ef683a61c7e2d447a8b298618141906"
+        },
+        "싸늘": {
+          "file": "gemini/22.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/싸늘.png",
+          "gitBlobSha": "83f3c085fbdac8abf61a9f6817e424668becd697"
+        },
+        "메롱": {
+          "file": "gemini/23.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/메롱.png",
+          "gitBlobSha": "7a34f50bfe9577f1461d759dcf1c9fc7a3268772"
+        },
+        "그건말이죠": {
+          "file": "gemini/24.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/그건말이죠.png",
+          "gitBlobSha": "d1f43d44c36f9140a0c6f1f32e2d95731ab2b333"
+        },
+        "별눈로우앵글": {
+          "file": "gemini/25.png",
+          "sourcePath": "src/chat-icon/emoticons/gemini/별눈로우앵글.png",
+          "gitBlobSha": "ede4e478044faf1f22c6e6303f1ea90428f065df"
+        }
+      }
+    }
+  },
+  "extras": {
+    "live": {
+      "file": "gpt/live.png",
+      "sourcePath": "src/live-assets/gpt-live.png",
+      "gitBlobSha": "4b16df9c05b4ccbe0c89ceea57f940b338301bf7"
+    },
+    "pet": {
+      "file": "gpt/pet.webp",
+      "sourcePath": "src/default-pet/spritesheet.webp",
+      "gitBlobSha": "f8043aa924066a638c23cd9105fd466725d09777"
+    }
+  },
+  "legacyIcons": {
+    "01-idle.png": "gpt/14.webp",
+    "02-acknowledged.png": "gpt/14.webp",
+    "03-thinking.png": "gpt/05.webp",
+    "04-working.png": "gpt/05.webp",
+    "05-question.png": "gpt/14.webp",
+    "06-done.png": "gpt/04.png",
+    "07-blocked.png": "gpt/10.png",
+    "08-smug.png": "gpt/25.png",
+    "09-greeting.png": "gpt/14.webp",
+    "10-inspecting.png": "gpt/05.webp",
+    "11-explaining.png": "gpt/24.png",
+    "12-discovery.png": "gpt/21.png",
+    "13-caution.png": "gpt/08.png",
+    "14-sorry.png": "gpt/19.png",
+    "15-happy.png": "gpt/04.png",
+    "16-skeptical.png": "gpt/16.png",
+    "17-eohu.png": "gpt/20.png",
+    "18-uhehe.png": "gpt/13.png",
+    "19-insult.png": "gpt/15.png",
+    "20-punch.png": "gpt/22.png",
+    "21-uncertain.png": "gpt/12.webp",
+    "22-disagree.png": "gpt/03.png",
+    "23-not-allowed.png": "gpt/02.png",
+    "24-file-request.png": "gpt/06.webp",
+    "25-reviewed.png": "gpt/01.webp",
+    "26-source.png": "gpt/24.png",
+    "27-fixed.png": "gpt/11.webp",
+    "28-lol.png": "gpt/09.webp",
+    "29-good-grief.png": "gpt/22.png",
+    "30-wink.png": "gpt/23.png",
+    "31-heart.png": "gpt/07.png",
+    "32-sleep.png": "gpt/17.png"
+  },
+  "legacyStateEmotes": {
+    "idle": "주인님",
+    "acknowledged": "주인님",
+    "thinking": "내가볼게",
+    "working": "내가볼게",
+    "question": "주인님",
+    "done": "좋은데",
+    "blocked": "오류났다",
+    "smug": "별눈로우앵글",
+    "greeting": "주인님",
+    "inspecting": "내가볼게",
+    "explaining": "그건말이죠",
+    "discovery": "요이",
+    "caution": "잠깐만",
+    "sorry": "엉엉슨",
+    "happy": "좋은데",
+    "skeptical": "ㄹㅇ이가",
+    "eohu": "어흐",
+    "uhehe": "우헤헤",
+    "insult": "멍청",
+    "punch": "싸늘",
+    "uncertain": "몰루",
+    "disagree": "그정돈아님",
+    "not-allowed": "그건안돼",
+    "file-request": "파일줘봐",
+    "reviewed": "검토완료",
+    "source": "그건말이죠",
+    "fixed": "수정완료",
+    "lol": "이건웃기네",
+    "good-grief": "싸늘",
+    "wink": "메롱",
+    "heart": "하트",
+    "sleep": "잘자"
+  },
+  "customPackFallback": {
+    "검토완료": "reviewed",
+    "그건안돼": "not-allowed",
+    "그정돈아님": "disagree",
+    "좋은데": "happy",
+    "내가볼게": "inspecting",
+    "파일줘봐": "file-request",
+    "하트": "heart",
+    "잠깐만": "caution",
+    "이건웃기네": "lol",
+    "오류났다": "blocked",
+    "수정완료": "fixed",
+    "몰루": "uncertain",
+    "우헤헤": "uhehe",
+    "주인님": "question",
+    "멍청": "insult",
+    "ㄹㅇ이가": "skeptical",
+    "잘자": "sleep",
+    "개꿀쌉야르": "done",
+    "엉엉슨": "sorry",
+    "어흐": "eohu",
+    "요이": "discovery",
+    "싸늘": "good-grief",
+    "메롱": "wink",
+    "그건말이죠": "explaining",
+    "별눈로우앵글": "smug"
+  }
+}

@@ -207,8 +207,9 @@
     }
     if (window.UiCore) {
       const assetPrefix = location.pathname === '/before' ? '/before-assets/' : '/assets/';
-      const names = window.UiCore.chatIconNames();
-      window.UiCore.chatIconUrl = name => { const index=names.indexOf(name); return index < 0 ? null : assetPrefix+'chat-icons/'+String(index+1).padStart(2,'0')+'-'+name+'.png'; };
+      const iconUrl = window.UiCore.chatIconUrl;
+      window.UiCore.chatIconUrl = (...args) => { const url=iconUrl(...args);return url ? assetPrefix+url.replace(/^\//,'') : null; };
+      if(window.UiCore.characterAvatarUrl){const avatarUrl=window.UiCore.characterAvatarUrl;window.UiCore.characterAvatarUrl=(...args)=>{const url=avatarUrl(...args);return url?assetPrefix+url.replace(/^\//,''):null;};}
     }
     document.documentElement.dataset.theme=theme; localStorage.setItem('theme',theme); localStorage.setItem('chat-icons','off');
     setTimeout(() => { window.__uiReviewReady=true; window.UiReview.surfaces=[...document.querySelectorAll('dialog')].map(dialog=>dialog.id); resolveReady(); showSurface(surface).then(() => { applyTextZoomProxy(); window.__uiReviewSurfaceReady=true; }).catch(error => { window.__uiReviewError=String(error?.message || error); }); }, 30);

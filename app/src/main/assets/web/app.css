@@ -1072,3 +1072,7 @@ dialog > .toast { position: sticky; top: 0; bottom: auto; left: auto; z-index: 2
 .report-payload { white-space:pre-wrap; overflow-wrap:anywhere; max-height:38dvh; overflow:auto; font-size:12px; }
 .report-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .report-error { align-self:center; margin:8px 16px; }
+
+/* CodePet parity: comment on a specific added or removed line. */
+.diff-note-button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; margin-right: 4px; border: 1px solid currentColor; border-radius: 5px; font: inherit; vertical-align: middle; }
+.diff-note-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

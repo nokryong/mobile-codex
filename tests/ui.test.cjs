@@ -65,7 +65,7 @@ test('text size restores natively, saves explicitly and preserves the conversati
   select.value=String(size);select.dispatchEvent(new w.Event('change'));await tick();
   assert.equal(saved,size);assert.equal(d.documentElement.dataset.textSize,String(size));assert.equal(select.disabled,false);
  }
- assert.equal(d.getElementById('prompt').value,'unsent draft');assert.equal(d.querySelector('[data-id="keep"]').textContent,'keep me');
+ assert.equal(d.getElementById('prompt').value,'unsent draft');assert.equal(d.querySelector('[data-id="keep"] .user-message-text').textContent,'keep me');
  assert.equal(calls.some(c=>c.action==='chat.send'||c.action==='config.save'||c.action==='projects.select'),false);
  const reopened=setup({}, {textSize:saved});await tick();assert.equal(reopened.w.document.getElementById('text-size').value,String(saved));
 });
@@ -998,7 +998,7 @@ test('clearing an override shows the newly effective base instructions without l
 test('character switch hides stickers immediately, retains generated images, and persists across reload',async()=>{
  const {w,snapshot}=setup();await tick();const d=w.document, toggle=d.getElementById('chat-icons-toggle');
  const state={...snapshot,messages:[{id:'u',role:'user',text:'만들어줘'},{id:'a',role:'assistant',text:'[[icon:완료]]\n완료했어요.',images:[{id:'a'.repeat(64),url:'/images/'+'a'.repeat(64),name:'result.png'}]}]};w.mobileCodexEvent('state',state);
- assert.equal(toggle.checked,true);assert.equal(d.querySelectorAll('.message.user .chat-character').length,0);assert.match(d.querySelector('.message.assistant .chat-character').src,/06-done.png$/);
+ assert.equal(toggle.checked,true);assert.equal(d.querySelectorAll('.message.user .chat-character').length,0);assert.ok(d.querySelector('.message.assistant .chat-character').src.endsWith(C.chatIconUrl('done')));
  toggle.checked=false;toggle.dispatchEvent(new w.Event('change'));await tick();assert.equal(d.querySelectorAll('.chat-character').length,0);assert.equal(d.querySelectorAll('.image-gallery img').length,1);assert.match(d.getElementById('messages').textContent,/완료했어요/);assert.doesNotMatch(d.getElementById('messages').textContent,/\[\[icon:/);
  const next=setup({}, {drafts:{'chat-icons':w.localStorage.getItem('chat-icons')}});await tick();next.w.mobileCodexEvent('state',state);assert.equal(next.w.document.querySelectorAll('.chat-character').length,0);assert.equal(next.w.document.getElementById('chat-icons-toggle').checked,false);
  toggle.checked=true;toggle.dispatchEvent(new w.Event('change'));await tick();assert.equal(d.querySelectorAll('.message.assistant .chat-character').length,1);
@@ -1008,7 +1008,7 @@ test('character packs hydrate from initial RPC, select, and refresh the same id 
  const {w,snapshot,calls}=setup({'characters.list':()=>packState(),'characters.select':()=>({...packState(),selectedPackId:'builtin'}),'characters.refresh':()=>{revision=1;return packState();}});await tick();
  assert.ok(calls.some(call=>call.action==='characters.list')); w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:'[[icon:완료]]\n완료했어요.'}]}); await tick(); w.document.getElementById('settings').click(); await tick();
  assert.equal(w.document.querySelectorAll('.character-pack-option').length,2); assert.ok(w.document.querySelector('.character-pack-option[aria-pressed="true"]')); assert.match(w.document.querySelector('.message .chat-character').src,/\/packs\/done-0\.png$/);
- w.document.querySelectorAll('.character-pack-option')[0].click(); await tick(); assert.equal(calls.filter(call=>call.action==='characters.select').at(-1).args.id,'builtin'); assert.match(w.document.querySelector('.message .chat-character').src,/\/chat-icons\/06-done\.png$/);
+ w.document.querySelectorAll('.character-pack-option')[0].click(); await tick(); assert.equal(calls.filter(call=>call.action==='characters.select').at(-1).args.id,'builtin'); assert.ok(w.document.querySelector('.message .chat-character').src.endsWith(C.chatIconUrl('done')));
  await w.document.getElementById('character-pack-refresh').click(); await tick(); assert.equal(calls.filter(call=>call.action==='characters.refresh').length,1); assert.match(w.document.querySelector('.message .chat-character').src,/\/packs\/done-1\.png$/);
 });
 test('character pack requests expose busy state and preserve selection on cancellation',async()=>{
@@ -1017,16 +1017,45 @@ test('character pack requests expose busy state and preserve selection on cancel
 test('live status uses local thinking and working icons without adding transcript messages',async()=>{
  const {w,snapshot}=setup();await tick();const d=w.document;
  w.mobileCodexEvent('state',{...snapshot,busy:true,messages:[{id:'a',role:'assistant',text:'[[icon:설명]]\n설명할게요.'}]});
- assert.match(d.querySelector('#activity-character img').src,/03-thinking.png$/);const first=d.querySelector('.message .chat-character');
+ assert.ok(d.querySelector('#activity-character img').src.endsWith(C.chatIconUrl('thinking')));const first=d.querySelector('.message .chat-character');
  w.mobileCodexEvent('message.delta',{id:'a',delta:' 이어서'});assert.equal(d.querySelector('.message .chat-character'),first);
- w.mobileCodexEvent('tool',{name:'mobile_write',path:'test.txt'});assert.match(d.querySelector('#activity-character img').src,/04-working.png$/);assert.equal(d.querySelectorAll('.message').length,1);
- w.mobileCodexEvent('state',{...snapshot,busy:false,messages:[{id:'a',role:'assistant',text:'[[icon:수정완료]]\n수정을 완료했어요.'}]});assert.equal(d.getElementById('activity').hidden,true);assert.match(d.querySelector('.message .chat-character').src,/27-fixed.png$/);
+ w.mobileCodexEvent('tool',{name:'mobile_write',path:'test.txt'});assert.ok(d.querySelector('#activity-character img').src.endsWith(C.chatIconUrl('working')));assert.equal(d.querySelectorAll('.message').length,1);
+ w.mobileCodexEvent('state',{...snapshot,busy:false,messages:[{id:'a',role:'assistant',text:'[[icon:수정완료]]\n수정을 완료했어요.'}]});assert.equal(d.getElementById('activity').hidden,true);assert.ok(d.querySelector('.message .chat-character').src.endsWith(C.chatIconUrl('fixed')));
 });
-test('all character URLs resolve to bundled source bytes and cannot be arbitrary file paths',()=>{
- const dir=root+'chat-icons/',manifest=JSON.parse(fs.readFileSync(dir+'manifest.json','utf8')),hashes=JSON.parse(fs.readFileSync('tests/chat-icons-derived.sha256.json','utf8')),originals=JSON.parse(fs.readFileSync('tests/chat-icons.sha256.json','utf8'));
- const entries=Object.entries(manifest.icons);assert.equal(entries.length,32);assert.equal(fs.readdirSync(dir).filter(f=>f.endsWith('.png')).length,0);
- for(const [file,entry] of entries){const name=file.replace(/^\d+-/,'').replace(/\.png$/,'');assert.equal(C.chatIconUrl(name),'/chat-icons/'+file);assert.equal(entry.asset,file.replace(/\.png$/,'.webp'));assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(dir+entry.asset)).digest('hex'),hashes[file]);assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync('icon-pack/gptchan/'+file)).digest('hex'),originals[file]);}
+test('all new artwork and legacy aliases resolve to verified CodePet bytes',()=>{
+ const dir=root+'agent-art/',manifest=JSON.parse(fs.readFileSync(dir+'manifest.json','utf8'));
+ const hash=bytes=>require('node:crypto').createHash('sha1').update('blob '+bytes.length+String.fromCharCode(0)).update(bytes).digest('hex');
+ assert.equal(Object.keys(manifest.legacyIcons).length,32);
+ for(const folder of ['gpt','claude','gemini']){
+   const entries=Object.entries(manifest.characters[folder].emotes);assert.equal(entries.length,25);
+   for(const [tag,entry] of entries){
+     const url=C.chatIconUrl(C.chatEmoteForTag(tag),folder);
+     assert.equal(url,'/agent-art/'+entry.file);
+     assert.equal(hash(fs.readFileSync(dir+entry.file)),entry.gitBlobSha);
+   }
+   for(const key of C.chatIconNames())assert.ok(fs.existsSync(root+C.chatIconUrl(key,folder).slice(1)));
+ }
+ for(const entry of Object.values(manifest.extras))assert.equal(hash(fs.readFileSync(dir+entry.file)),entry.gitBlobSha);
+ for(const [file,asset] of Object.entries(manifest.legacyIcons)){
+   const name=file.replace(/^\d+-/,'').replace(/\.png$/,'');
+   assert.equal(C.chatIconUrl(name),'/agent-art/'+asset);
+ }
  for(const bad of ['../auth.json','https://example.test/icon.png','toString',''])assert.equal(C.chatIconUrl(bad),null);
+ assert.equal(C.chatIconUrl('done','../gpt'),null);
+});
+
+test('three agent replies use their own new stickers and cropped avatars; CodePet syntax works',async()=>{
+ const {w,snapshot}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,messages:[
+   {id:'gpt-art',role:'assistant',text:'[[icon:검토완료]]'},
+   {id:'claude-art',role:'assistant',agent:'claude',agentName:'Claude',text:'[[CODEPET_EMOTE:검토완료]]'},
+   {id:'gemini-art',role:'assistant',agent:'gemini',agentName:'Gemini',text:'[[icon:검토완료]]'}]});
+ for(const folder of ['gpt','claude','gemini']){
+   const row=d.querySelector('[data-id="'+folder+'-art"]');
+   assert.equal(row.querySelector('.chat-character').getAttribute('src'),'/agent-art/'+folder+'/01.webp');
+   assert.equal(row.querySelector('.agent-avatar-art img').getAttribute('src'),'/agent-art/'+folder+'/01.webp');
+   assert.doesNotMatch(row.textContent,/CODEPET_EMOTE|\[\[icon:/);
+ }
 });
 
 test('assistant icon tags resolve exact names and semantic categories, never arbitrary paths',()=>{
@@ -1043,7 +1072,7 @@ test('icons are selected by assistant tags, not guessed from ordinary reply text
  assert.equal(d.querySelector('[data-id="plain"] .chat-character'),null);
  const marked=d.querySelector('[data-id="marked"]');
  assert.deepEqual([...marked.querySelectorAll('.chat-character')].map(image=>image.getAttribute('src')),
-  ['/chat-icons/04-working.png','/chat-icons/06-done.png']);
+  [C.chatIconUrl('working'),C.chatIconUrl('done')]);
  assert.doesNotMatch(marked.textContent,/\[\[icon:/);
 });
 
@@ -1063,7 +1092,7 @@ test('hides streamed, unknown and previous assistant tags when icons are off wit
  assert.equal(answer.querySelectorAll('.chat-character').length,0);
  assert.doesNotMatch(answer.textContent.replace(answer.querySelector('code').textContent,''),/\[\[icon:/);
  toggle.checked=true;toggle.dispatchEvent(new w.Event('change'));await tick();
- assert.match(answer.querySelector('.chat-character').src,/04-working\.png$/);
+ assert.ok(answer.querySelector('.chat-character').src.endsWith(C.chatIconUrl('working')));
  assert.equal(calls.filter(call=>call.action==='chat.icons.set').at(-1).args.enabled,true);
 });
 
@@ -1812,4 +1841,92 @@ test('deleting unrelated projects and conversations remains available during Cod
   [...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='삭제').click();await tick();
   assert.deepEqual(calls.find(c=>c.action==='chat.delete').args,{id:'b-chat'});
  }
+});
+
+
+test('markdown table supports optional edges, alignment and inline code pipes',async()=>{
+ const {w,snapshot}=setup();await tick();
+ const text='Name | Value\n:--- | ---:\nA | '+String.fromCharCode(96)+'x|y'+String.fromCharCode(96);
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'parity-table',role:'assistant',text}]});
+ await tick();
+ const table=w.document.querySelector('.markdown-table');assert.ok(table);
+ assert.equal(table.querySelectorAll('th').length,2);
+ assert.equal(table.querySelectorAll('td').length,2);
+ assert.equal(table.querySelector('td code').textContent,'x|y');
+ assert.equal(table.querySelectorAll('th')[1].style.textAlign,'right');
+});
+
+test('group composer queues by default and displays pending rows without cancelling peers',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,busy:true,turnId:'turn-test',agentRun:{active:['codex','claude'],states:{codex:'responding',claude:'working'},queue:[]},queuedMessages:[{id:'q-test',text:'waiting draft',status:'queued'}],queueArmed:true});
+ d.getElementById('prompt').value='@claude next';
+ d.getElementById('prompt').dispatchEvent(new w.Event('input'));
+ assert.equal(d.getElementById('chat-queue').hidden,false);
+ assert.match(d.getElementById('chat-queue-list').textContent,/waiting draft/);
+ assert.equal(d.getElementById('queue-steer-now').hidden,false);
+ d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
+ const queued=calls.filter(c=>c.action==='chat.queue.add').at(-1);
+ assert.equal(queued.args.text,'@claude next');
+ assert.ok(queued.args.queueId);assert.equal(queued.args.expectedThreadId,'t');
+ assert.equal(calls.some(c=>c.action==='chat.steer'||c.action==='chat.send'),false);
+});
+test('queue view blocks uncertain delivery and can explicitly resume a paused queue',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,queuedMessages:[{id:'q-unknown',text:'uncertain',status:'uncertain'}],queueArmed:false});
+ assert.equal(d.getElementById('chat-queue-run').disabled,true);
+ w.mobileCodexEvent('state',{...snapshot,queuedMessages:[{id:'q-ready',text:'ready',status:'queued'}],queueArmed:false});
+ assert.equal(d.getElementById('chat-queue-run').disabled,false);
+ d.getElementById('chat-queue-run').click();await tick();
+ assert.equal(calls.filter(c=>c.action==='chat.queue.run').at(-1).args.expectedThreadId,'t');
+});
+
+test('safe Markdown local links resolve inside the current chat and select source lines',async()=>{
+ const {w,snapshot,calls}=setup({'files.resolveLink':m=>({path:m.args.path,directory:false}),'files.read':()=>({path:'src/main.js',content:'first\nsecond\nthird',sha256:'a'})});await tick();
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'p',available:true},messages:[{id:'link-local',role:'assistant',text:'[source](src/main.js#L2) [escape](../secret.txt) [scheme](file://host/a.txt)'}]});
+ const d=w.document;assert.equal(d.querySelectorAll('.local-file-link').length,1);
+ d.querySelector('.local-file-link').click();await tick();await tick();
+ const req=calls.find(c=>c.action==='files.resolveLink');
+ assert.equal(req.args.path,'src/main.js');assert.equal(req.args.expectedThreadId,'t');assert.equal(req.args.workspaceKey,'p');
+ assert.equal(d.getElementById('editor').selectionStart,6);assert.equal(d.getElementById('editor').selectionEnd,12);
+ assert.equal(calls.some(c=>c.action==='ui.openLink'),false);
+});
+test('message fork requests the exact source conversation and message',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'fork-at',role:'assistant',text:'answer'}]});
+ const fork=d.querySelector('.message-fork');assert.ok(fork);fork.click();await tick();
+ const request=calls.find(c=>c.action==='chat.fork');assert.equal(request.args.id,'t');assert.equal(request.args.untilMessageId,'fork-at');
+});
+test('native hunk controls use opaque tokens and distinguish stage from revert',async()=>{
+ const {w,snapshot,calls}=setup({'changes.list':()=>({entries:[{path:'a.txt',status:' M'}]}),'changes.preview':()=>({path:'a.txt',token:'whole',before:'old\n',after:'new\n',canRestore:true}),'changes.hunks':()=>({hunks:[{token:'hunk-token',text:'@@ -1 +1 @@\n-old\n+new\n',canRevert:true}]})});await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'p',available:true}});
+ d.getElementById('show-changes').click();await tick();d.querySelector('#changes-list button').click();await tick();
+ d.getElementById('hunk-unstaged').click();await tick();
+ assert.ok(d.querySelector('[data-hunk-action="revert"]'));d.querySelector('[data-hunk-action="stage"]').click();await tick();
+ const request=calls.find(c=>c.action==='changes.hunk.apply');assert.equal(request.args.token,'hunk-token');assert.equal(request.args.action,'stage');assert.equal(request.args.workspaceKey,'p');assert.equal(request.args.patch,undefined);
+});
+
+test('declarative widget schema and fixed arithmetic reject script and invalid references',()=>{
+ const spec={kind:'calculator',title:'Cost',inputs:[{id:'x',label:'Quantity',min:0,max:100,step:1,value:2}],outputs:[{label:'Total',expr:['*',['ref','x'],5]}]};
+ assert.ok(C.parseMobileWidget(JSON.stringify(spec)));assert.equal(C.mobileWidgetValue(spec.outputs[0].expr,{x:7}),35);
+ assert.equal(C.mobileWidgetValue(['/',1,0],{}),null);assert.equal(C.mobileWidgetValue(['constructor',1,2],{}),null);
+ assert.equal(C.parseMobileWidget(JSON.stringify({...spec,script:'alert(1)'})),null);
+ assert.equal(C.parseMobileWidget(JSON.stringify({...spec,outputs:[{label:'bad',expr:['ref','unknown']}]})),null);
+});
+test('completed mobile widgets are interactive and streaming or disabled widgets remain literal code',async()=>{
+ const {w,snapshot}=setup();await tick();const d=w.document;
+ const spec={kind:'calculator',title:'Cost',inputs:[{id:'x',label:'Quantity',min:0,max:100,step:1,value:2}],outputs:[{label:'Total',expr:['*',['ref','x'],5]}]};
+ const fence=String.fromCharCode(96).repeat(3);const message={id:'widget',role:'assistant',text:fence+'mobile-widget\n'+JSON.stringify(spec)+'\n'+fence};
+ w.mobileCodexEvent('state',{...snapshot,busy:true,widgetsEnabled:true,messages:[{...message,status:'streaming'}]});assert.equal(d.querySelector('.mobile-widget'),null);
+ w.mobileCodexEvent('state',{...snapshot,widgetsEnabled:true,messages:[message]});const slider=d.querySelector('.mobile-widget input[type=range]');assert.ok(slider);
+ slider.value='7';slider.dispatchEvent(new w.Event('input'));assert.equal(d.querySelector('.mobile-widget-result output').textContent,'35');
+ w.mobileCodexEvent('state',{...snapshot,widgetsEnabled:false,messages:[message]});assert.equal(d.querySelector('.mobile-widget'),null);assert.ok(d.querySelector('.code-card'));
+});
+test('new-chat model defaults are independent of existing session settings',async()=>{
+ const {w,snapshot}=setup();await tick();const d=w.document;
+ const models=[{id:'old',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'low'}]},{id:'new',supportedReasoningEfforts:[{reasoningEffort:'high'}]}];
+ const defaults={codex:{model:'new',effort:'high',fastMode:false}};
+ w.mobileCodexEvent('state',{...snapshot,threadId:'',models,providerDefaults:defaults});
+ assert.equal(d.getElementById('model').value,'new');assert.equal(d.getElementById('effort').value,'high');
+ w.mobileCodexEvent('state',{...snapshot,threadId:'old-chat',models,sessionModel:'old',sessionEffort:'low',providerDefaults:defaults});
+ assert.equal(d.getElementById('model').value,'old');assert.equal(d.getElementById('effort').value,'low');
 });

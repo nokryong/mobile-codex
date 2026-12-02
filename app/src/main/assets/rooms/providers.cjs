@@ -64,12 +64,13 @@ function release(child) {
   for(const stream of [child.stdin,child.stdout,child.stderr])stream?.destroy();
 }
 async function terminate(child,grace=3000) {
-  if(!child)return;
+  if(!child)return true;
   if(!exited(child)) {
     try{child.stdin?.end();}catch{}
     if(!await waitExit(child,grace)){signalGroup(child,'SIGTERM');if(!await waitExit(child,500)){signalGroup(child,'SIGKILL');await waitExit(child,3000);}}
   }
-  release(child);
+  const confirmed=exited(child);
+  release(child);return confirmed;
 }
 /** A process that exits by itself may leave a child holding stdout; settle it shortly after. */
 function settleOnExit(child) {
@@ -211,9 +212,13 @@ class CliProvider {
       const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',cancel);s.turn=null;
         // A failed turn may be the first sign of a lost login: don't answer the next check from cache.
         if(error&&!signal.aborted)this.checkedAt=0;
-        if(!error)s.idleTimer=setTimeout(()=>this.end(s),300000).unref();error?reject(error):resolve(value);};
-      const cancel=()=>this.end(s).then(()=>finish(new Error('발언이 중지되었습니다.')));
-      const timer=setTimeout(()=>this.end(s).then(()=>finish(new Error('응답 시간이 10분을 초과했습니다.'))),600000);
+        if(error){
+          // A terminal error is delivered only after this exact CLI process exits.
+          // Failure to confirm termination must never authorize a quota handoff.
+          this.end(s).then(confirmed=>{error.terminationConfirmed=confirmed===true;reject(error);},()=>reject(error));
+        }else{s.idleTimer=setTimeout(()=>this.end(s),300000).unref();resolve(value);}};
+      const cancel=()=>finish(new Error('발언이 중지되었습니다.'));
+      const timer=setTimeout(()=>finish(new Error('응답 시간이 10분을 초과했습니다.')),600000);
       const imageKey=this.id==='agy'&&input.images?.length?randomBytes(16).toString('hex'):null;
       s.turn={...input,imageKey,resolve:value=>finish(null,value),reject:error=>finish(error)};
       signal.addEventListener('abort',cancel,{once:true});
@@ -261,7 +266,7 @@ class CliProvider {
   end(s) {
     if(s.ending)return s.ending;
     clearTimeout(s.idleTimer);
-    s.ending=(async()=>{await terminate(s.child);s.server?.close();if(this.sessions.get(s.key)===s)this.sessions.delete(s.key);})();
+    s.ending=(async()=>{const confirmed=await terminate(s.child);s.server?.close();if(this.sessions.get(s.key)===s)this.sessions.delete(s.key);return confirmed;})();
     return s.ending;
   }
   async close(){await Promise.all([...this.sessions.values()].map(s=>this.end(s)));}

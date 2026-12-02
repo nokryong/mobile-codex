@@ -12,6 +12,32 @@
   const chatIconTags = Object.create(null);
   chatIconLabels.forEach((label, index) => { chatIconTags[normalizeIconTag(label)] = chatIcons[index]; });
   Object.entries(chatIconCategories).forEach(([category, icon]) => { chatIconTags[normalizeIconTag(category)] = icon; });
+  // Preserve the 32 logical custom-pack states while accepting all new exact keys.
+  const artKeys = ["검토완료","그건안돼","그정돈아님","좋은데","내가볼게","파일줘봐","하트","잠깐만","이건웃기네","오류났다","수정완료","몰루","우헤헤","주인님","멍청","ㄹㅇ이가","잘자","개꿀쌉야르","엉엉슨","어흐","요이","싸늘","메롱","그건말이죠","별눈로우앵글"];
+  const artFiles = ["01.webp","02.png","03.png","04.png","05.webp","06.webp","07.png","08.png","09.webp","10.png","11.webp","12.webp","13.png","14.webp","15.png","16.png","17.png","18.png","19.png","20.png","21.png","22.png","23.png","24.png","25.png"];
+  const legacyArt = ["주인님","주인님","내가볼게","내가볼게","주인님","좋은데","오류났다","별눈로우앵글","주인님","내가볼게","그건말이죠","요이","잠깐만","엉엉슨","좋은데","ㄹㅇ이가","어흐","우헤헤","멍청","싸늘","몰루","그정돈아님","그건안돼","파일줘봐","검토완료","그건말이죠","수정완료","이건웃기네","싸늘","메롱","하트","잘자"];
+  const preferredLegacy = ["reviewed","not-allowed","disagree","happy","inspecting","file-request","heart","caution","lol","blocked","fixed","uncertain","uhehe","question","insult","skeptical","sleep","done","sorry","eohu","discovery","good-grief","wink","explaining","smug"];
+  const exactArtTags = Object.create(null);
+  artKeys.forEach((key,i) => {
+    const id='art-'+String(i+1).padStart(2,'0');
+    exactArtTags[normalizeIconTag(key)]=id;
+    if (!chatIconTags[normalizeIconTag(key)]) chatIconTags[normalizeIconTag(key)]=id;
+  });
+  function artIndex(name) {
+    const legacy=chatIcons.indexOf(name);
+    if(legacy>=0)return artKeys.indexOf(legacyArt[legacy]);
+    return typeof name==='string' && /^art-(?:0[1-9]|1[0-9]|2[0-5])$/.test(name) ? Number(name.slice(4))-1 : -1;
+  }
+  function characterFolder(id) {
+    if(id==='claude')return 'claude';
+    if(id==='gemini'||id==='agy')return 'gemini';
+    if(id==='gpt'||id==='codex'||id==='builtin'||!id)return 'gpt';
+    return null;
+  }
+  function chatIconUrl(name,character='gpt') {
+    const index=artIndex(name),folder=characterFolder(character);
+    return index<0||!folder?null:'/agent-art/'+folder+'/'+artFiles[index];
+  }
   function fileDiff(before,after,options={}){
     // Bound both alignment work and rendered output: a large rewrite must never
     // allocate a quadratic LCS table or fill the preview with deletions alone.
@@ -158,10 +184,91 @@
     });
     return {hunks:selected,truncated,approximate,identical:String(before??'')===String(after??'')};
   }
+  // Only file-shaped links become local actions. No scheme other than file,
+  // no authority, encoded traversal, control character, or arbitrary URI.
+  function localFileReference(value) {
+    if(typeof value!=='string'||value.length>4096)return null;
+    let raw=value.trim(),line=0;
+    if(raw.startsWith('<')&&raw.endsWith('>'))raw=raw.slice(1,-1);
+    if(/^file:\/\/\//i.test(raw))raw=raw.slice(7);
+    else if(/^[a-z][a-z\d+.-]*:/i.test(raw)||raw.startsWith('//'))return null;
+    const fragment=raw.match(/#L(\d+)(?:-L\d+)?$/i);
+    if(fragment){line=Number(fragment[1]);raw=raw.slice(0,fragment.index);}
+    else if(raw.includes('#'))return null;
+    try{raw=decodeURIComponent(raw);}catch{return null;}
+    if(!fragment){
+      const suffix=raw.match(/:(\d+)(?::\d+)?$/);
+      if(suffix){line=Number(suffix[1]);raw=raw.slice(0,suffix.index);}
+    }
+    if(!raw||/[\u0000-\u001f\u007f\\:]/.test(raw)||raw.startsWith('//')||raw.includes('?'))return null;
+    const path=raw.length>1&&raw.endsWith('/')?raw.slice(0,-1):raw;
+    const body=path.startsWith('./')?path.slice(2):path.startsWith('/')?path.slice(1):path;
+    if(body&&body.split('/').some(part=>!part||part==='.'||part==='..'||part.toLowerCase()==='.git'))return null;
+    if(!raw.startsWith('/')&&!raw.startsWith('./')&&!raw.includes('/')&&!/\.[a-z\d_-]+$/i.test(raw)&&!/^(makefile|dockerfile|license|readme|copying|notice|gemfile|rakefile)$/i.test(raw))return null;
+    return {path,line:Number.isSafeInteger(line)&&line>0&&line<=1000000?line:0};
+  }
+  // Declarative widgets are data, never HTML, script, URLs, or native actions.
+  const widgetNumber=v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e12;
+  const widgetText=(v,max)=>typeof v==='string'&&v.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v);
+  function parseMobileWidget(raw){
+    if(typeof raw!=='string'||raw.length>16384)return null;
+    try{
+      const w=JSON.parse(raw);
+      const record=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
+      const boundedArray=(v,min,max)=>Array.isArray(v)&&v.length>=min&&v.length<=max;
+      if(!record(w,['kind','title','inputs','outputs','items','options','rows'])||!widgetText(w.title,120))return null;
+      if(w.kind==='calculator'){
+        if(!boundedArray(w.inputs,1,8)||!boundedArray(w.outputs,1,6))return null;
+        const ids=new Set();
+        for(const input of w.inputs){
+          if(!record(input,['id','label','min','max','step','value','unit'])||typeof input.id!=='string'||!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(input.id)||ids.has(input.id)||!widgetText(input.label,120)||!widgetText(input.unit||'',24))return null;
+          if(![input.min,input.max,input.step,input.value].every(widgetNumber)||input.max<=input.min||input.step<=0||input.value<input.min||input.value>input.max||(input.max-input.min)/input.step>100000)return null;
+          ids.add(input.id);
+        }
+        let count=0;
+        function expr(value,depth=0){
+          if(depth>10||++count>128)return false;
+          if(widgetNumber(value))return true;
+          if(!Array.isArray(value))return false;
+          if(value[0]==='ref')return value.length===2&&typeof value[1]==='string'&&ids.has(value[1]);
+          if(value[0]==='round'||value[0]==='abs')return value.length===2&&expr(value[1],depth+1);
+          return value.length===3&&['+','-','*','/','min','max'].includes(value[0])&&expr(value[1],depth+1)&&expr(value[2],depth+1);
+        }
+        if(!w.outputs.every(o=>record(o,['label','expr','unit'])&&widgetText(o.label,120)&&widgetText(o.unit||'',24)&&expr(o.expr)))return null;
+        return w;
+      }
+      if(w.kind==='checklist')return boundedArray(w.items,1,20)&&w.items.every(x=>widgetText(x,180))?w:null;
+      if(w.kind==='choice')return boundedArray(w.options,1,12)&&w.options.every(o=>record(o,['label','detail'])&&widgetText(o.label,120)&&widgetText(o.detail,800))?w:null;
+      if(w.kind==='bar')return boundedArray(w.rows,1,24)&&w.rows.every(o=>record(o,['label','value'])&&widgetText(o.label,120)&&widgetNumber(o.value)&&o.value>=0)?w:null;
+      return null;
+    }catch{return null;}
+  }
+  function mobileWidgetValue(expr,values){
+    // This evaluator accepts only numeric constants and the fixed arithmetic grammar.
+    function evaluate(x,depth=0){
+      if(depth>10)return NaN;
+      if(widgetNumber(x))return x;
+      if(!Array.isArray(x))return NaN;
+      if(x[0]==='ref')return Object.prototype.hasOwnProperty.call(values,x[1])&&widgetNumber(values[x[1]])?values[x[1]]:NaN;
+      const a=evaluate(x[1],depth+1),b=x.length===3?evaluate(x[2],depth+1):0;
+      if(!Number.isFinite(a)||!Number.isFinite(b))return NaN;
+      const v=({'+':()=>a+b,'-':()=>a-b,'*':()=>a*b,'/':()=>b===0?NaN:a/b,min:()=>Math.min(a,b),max:()=>Math.max(a,b),round:()=>Math.round(a),abs:()=>Math.abs(a)})[x[0]];
+      // Never invoke inherited properties such as constructor/toString.
+      if(!['+','-','*','/','min','max','round','abs'].includes(x[0]))return NaN;
+      const result=v();return widgetNumber(result)?result:NaN;
+    }
+    const value=evaluate(expr);return Number.isFinite(value)?value:null;
+  }
   const core={
+    parseMobileWidget,mobileWidgetValue,
+    localFileReference,
     fileDiff,
     chatIconNames(){return chatIcons.slice();},
-    chatIconUrl(name){const i=chatIcons.indexOf(name);return i<0 ? null : '/chat-icons/'+String(i+1).padStart(2,'0')+'-'+name+'.png';},
+    chatIconUrl, characterFolder,
+    chatEmoteNames(){return artKeys.slice();},
+    chatEmoteForTag(tag){return exactArtTags[normalizeIconTag(tag)]||null;},
+    legacyKeyForEmote(name){const i=chatIcons.indexOf(name);if(i>=0)return name;const index=artIndex(name);return index<0?null:preferredLegacy[index];},
+    characterAvatarUrl(id){const folder=characterFolder(id);return folder?'/agent-art/'+folder+'/01.webp':null;},
     chatIconForTag(tag){return chatIconTags[normalizeIconTag(tag)] || null;},
     parent(path){return path.includes('/')?path.slice(0,path.lastIndexOf('/')):'';},
     basename(path){return path.slice(path.lastIndexOf('/')+1);},

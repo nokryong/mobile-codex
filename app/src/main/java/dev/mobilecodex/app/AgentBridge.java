@@ -34,7 +34,7 @@ final class AgentBridge implements AutoCloseable {
         if(rpc!=null&&!rpc.isClosed()&&running())return;
         root.mkdirs();
         File code=new File(root,"runtime");code.mkdirs();
-        for(String name:new String[]{"service.cjs","providers.cjs","provider-events.cjs","provider-runtime.py","terminal_io.py","mobile-mcp.py","command-supervisor.py"}) {
+        for(String name:new String[]{"service.cjs","providers.cjs","local-models.cjs","provider-events.cjs","provider-runtime.py","terminal_io.py","mobile-mcp.py","command-supervisor.py"}) {
             try(InputStream in=context.getAssets().open("rooms/"+name);OutputStream out=new FileOutputStream(new File(code,name))) { byte[] buffer=new byte[8192];int count;while((count=in.read(buffer))!=-1)out.write(buffer,0,count); }
         }
         for(String stale:new String[]{"room-core.cjs","chat-mention.cjs"})new File(code,stale).delete();

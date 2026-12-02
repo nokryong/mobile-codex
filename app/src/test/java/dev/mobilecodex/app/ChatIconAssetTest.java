@@ -53,24 +53,44 @@ public class ChatIconAssetTest {
         }
     }
 
-    @Test public void all32PackagedIconsPassTheWebViewRouteAndOpen() throws Exception {
-        AssetManager assets = RuntimeEnvironment.getApplication().getAssets();
-        java.util.Map<String,String> names = BuiltinIcons.files(assets);
-        assertEquals(32, names.size());
-        for (String name : names.keySet()) {
-            assertTrue(name, MainActivity.isChatIconPath("/chat-icons/" + name));
-            WebResourceResponse response = BuiltinIcons.response(assets,name);
-            assertEquals("image/webp",response.getMimeType());
-            try (java.io.InputStream input = response.getData()) {
-                byte[] bytes=input.readAllBytes();
-                assertEquals("RIFF",new String(bytes,0,4,java.nio.charset.StandardCharsets.US_ASCII));
-                assertEquals("WEBP",new String(bytes,8,4,java.nio.charset.StandardCharsets.US_ASCII));
+    @Test public void all75CodePetEmotesAnd32CompatibilityAliasesOpen() throws Exception {
+        AssetManager assets=RuntimeEnvironment.getApplication().getAssets();
+        java.util.Map<String,String> names=BuiltinIcons.files(assets);
+        assertEquals(32,names.size());
+        for(String name:names.keySet()) {
+            assertTrue(MainActivity.isChatIconPath("/chat-icons/"+name));
+            try(java.io.InputStream in=BuiltinIcons.response(assets,name).getData()) { assertTrue(in.read()>=0); }
+        }
+        int count=0;
+        for(String folder:new String[]{"gpt","claude","gemini"}) for(int index=1;index<=25;index++) {
+            String path=String.format(java.util.Locale.ROOT,"/agent-art/%s/%02d.%s",folder,index,
+                java.util.Set.of(1,5,6,9,11,12,14).contains(index)?"webp":"png");
+            WebResourceResponse response=MainActivity.packagedArtResponse(assets,Uri.parse("https://"+MainActivity.HOST+path));
+            assertEquals(path,200,response.getStatusCode());
+            assertEquals(path.endsWith(".webp")?"image/webp":"image/png",response.getMimeType());
+            try(java.io.InputStream in=response.getData()) {
                 android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;
-                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
-                assertTrue(bounds.outWidth>0);assertTrue(bounds.outHeight>0);
+                android.graphics.BitmapFactory.decodeStream(in,null,bounds);
+                assertTrue(path,bounds.outWidth>0&&bounds.outHeight>0);
             }
+            count++;
+        }
+        assertEquals(75,count);
+        for(String file:new String[]{"gpt/live.png","gpt/pet.webp"}) {
+            try(java.io.InputStream in=BuiltinIcons.openArt(assets,file)) { assertTrue(in.read()>=0); }
         }
         assertThrows(java.io.IOException.class,()->BuiltinIcons.response(assets,"../auth.json"));
+        for(String path:new String[]{"/agent-art/gpt/../01.webp","/agent-art/gpt/99.webp","/agent-art/gpt/01.png","/agent-art/other/01.webp","/agent-art/manifest.json"})
+            assertEquals(path,403,MainActivity.packagedArtResponse(assets,Uri.parse("https://"+MainActivity.HOST+path)).getStatusCode());
+    }
+
+    @Test public void officialWebUsesNewBundledArtworkWithoutFirebase() throws Exception {
+        ChatIconStore store=new ChatIconStore(RuntimeEnvironment.getApplication());
+        WebResourceResponse res=store.intercept(Uri.parse("https://chatgpt.com/__mobile_codex_icons__/new/01.webp"));
+        assertEquals(200,res.getStatusCode()); assertEquals("image/webp",res.getMimeType());
+        try(java.io.InputStream in=res.getData()){assertTrue(in.read()>=0);}
+        assertEquals(404,store.intercept(Uri.parse("https://chatgpt.com/__mobile_codex_icons__/new/99.webp")).getStatusCode());
+        assertNull(store.intercept(Uri.parse("https://evil.example/__mobile_codex_icons__/new/01.webp")));
     }
 
     @Test public void iconRouteRejectsTraversalAndNonPngPaths() {

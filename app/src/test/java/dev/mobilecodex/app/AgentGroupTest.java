@@ -77,4 +77,17 @@ public class AgentGroupTest {
         assertTrue(context.contains("@claude (Claude), @gemini (Gemini)"));
         assertTrue(context.contains("[@claude (Claude)] 새 의견")); assertFalse(context.contains("본 메시지"));
     }
+    @Test public void customAliasesKeepCanonicalProviderIdentityAndLocalCannotAutoInvokePeers()throws Exception{
+        JSONObject claude=AgentGroup.newAgent("claude","m","","chat").put("alias","reviewer").put("name","Review");
+        JSONObject local=AgentGroup.newAgent("local","profile","","chat").put("alias","llm");
+        JSONObject room=obj("codexAlias","builder","agents",array(claude,local));
+        assertEquals(List.of("claude"),AgentGroup.targets("@reviewer verify",room));
+        assertEquals(List.of("codex"),AgentGroup.targets("@builder build",room));
+        assertEquals(List.of("local"),AgentGroup.targets("@llm hello",room));
+        assertEquals(List.of("claude"),AgentGroup.targets("@claude verify",room));
+        assertTrue(AgentGroup.followUps("@codex execute",room,"local").isEmpty());
+        assertEquals("Review",AgentGroup.name(room,"claude"));
+        assertThrows(IllegalArgumentException.class,()->AgentGroup.validateAliases(obj("codexAlias","reviewer","agents",array(claude))));
+    }
+
 }

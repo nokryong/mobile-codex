@@ -27,6 +27,7 @@ public class AgentEngineTest {
         context.getSharedPreferences("projects",0).edit().clear().commit();
         context.getSharedPreferences("workspace",0).edit().clear().commit();
         context.getSharedPreferences("settings",0).edit().clear().commit();
+        context.getSharedPreferences("provider-defaults-v1",0).edit().clear().commit();
         engine=new Engine(context);engine.setTestTransport((m,p)->{throw new AssertionError("Unexpected RPC: "+m);});
     }
     @After public void teardown() throws Exception {
@@ -233,6 +234,125 @@ public class AgentEngineTest {
         String id=((Map<String,String>)f.get(engine)).values().iterator().next();
         notify("turn/completed",obj("threadId","remote-1","turn",obj("id",id,"status",status)));
     }
+
+    private JSONObject queued(String id,String text)throws Exception{
+        JSONObject state=call("state",obj());
+        return obj("queueId",id,"text",text,"model","gpt-test","expectedThreadId",state.getString("threadId"),"workspaceKey","");
+    }
+    @Test public void queuedMessagesRunInOrderAndDuplicateReceiptsNeverReplay()throws Exception{
+        beginGroup("@claude initial");
+        JSONObject first=queued("queue-first","@gemini first queued");
+        JSONObject second=queued("queue-second","@claude second queued");
+        call("chat.queue.add",first);
+        call("chat.queue.add",first);
+        call("chat.queue.add",second);
+        assertEquals(2,call("state",obj()).getJSONArray("queuedMessages").length());
+        assertEquals(1,launches().size());
+        agentEvent("claude","final",obj("text","done","sessionId","c"));
+        waitFor(()->launches().size()==2);
+        assertEquals("gemini",launches().get(1).getString("memberId"));
+        call("chat.queue.add",first);
+        assertEquals(1,call("state",obj()).getJSONArray("queuedMessages").length());
+        agentEvent("gemini","final",obj("text","done","sessionId","g"));
+        waitFor(()->launches().size()==3);
+        assertEquals("claude",launches().get(2).getString("memberId"));
+        agentEvent("claude","final",obj("text","done","sessionId","c"));
+        assertEquals(0,call("state",obj()).getJSONArray("queuedMessages").length());
+        call("chat.queue.add",second);
+        assertEquals(3,launches().size());
+        assertEquals(0,call("state",obj()).getJSONArray("queuedMessages").length());
+    }
+    @Test public void queuePausesOnFailureAndRejectsStaleScopeOrAttachments()throws Exception{
+        beginGroup("@claude initial");
+        JSONObject request=queued("queue-failure","@gemini next");
+        JSONObject stale=new JSONObject(request.toString()).put("expectedThreadId","other");
+        fails(()->call("chat.queue.add",stale));
+        JSONObject attachment=new JSONObject(request.toString()).put("attachments",array("file"));
+        fails(()->call("chat.queue.add",attachment));
+        call("chat.queue.add",request);
+        agentEvent("claude","error",obj("message","CLI failed"));
+        JSONObject paused=call("state",obj());
+        assertFalse(paused.getBoolean("queueArmed"));
+        assertEquals(1,paused.getJSONArray("queuedMessages").length());
+        assertEquals(1,launches().size());
+        call("chat.queue.run",obj("expectedThreadId",paused.getString("threadId"),"workspaceKey",""));
+        waitFor(()->launches().size()==2);
+        assertEquals("gemini",launches().get(1).getString("memberId"));
+    }
+    @Test public void explicitCodexSteeringPreservesPeerTurnsAndRecordsInvocations()throws Exception{
+        beginGroup("question");
+        JSONObject state=call("state",obj());
+        assertEquals(3,state.getJSONObject("agentRun").getJSONObject("clocks").length());
+        assertEquals(3,state.getJSONArray("invocations").length());
+        JSONObject args=obj("text","@codex refine","expectedThreadId",state.getString("threadId"),
+            "expectedTurnId",state.getString("turnId"),"workspaceKey","","keepPeers",true);
+        fails(()->call("chat.steer",new JSONObject(args.toString()).put("text","@gemini refine")));
+        call("chat.steer",args);
+        assertEquals(3,call("state",obj()).getJSONObject("agentRun").getJSONArray("active").length());
+        assertFalse(agentCalls.stream().anyMatch(c->"agents.stop".equals(c.optString("action"))));
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","steered-codex","text","done")));
+        completeCodex("completed");
+        agentEvent("claude","final",obj("text","done","sessionId","c"));
+        agentEvent("gemini","final",obj("text","done","sessionId","g"));
+        JSONArray rows=call("state",obj()).getJSONArray("invocations");
+        assertEquals(3,rows.length());
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);assertEquals("completed",row.getString("status"));assertTrue(row.getLong("workMs")>=0);
+        }
+    }
+
+
+    @Test public void forkCopiesOnlySelectedHistoryAndUsesFreshCodexSession()throws Exception{
+        field("account",obj("type","chatgpt"));codex();
+        call("chat.send",obj("text","first original question","model","gpt-test"));
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","fork-point","text","first original answer")));
+        completeCodex("completed");
+        call("chat.send",obj("text","later original question","model","gpt-test"));
+        completeCodex("completed");
+        JSONObject original=call("state",obj());String source=original.getString("threadId");int before=calls.size();
+        fails(()->call("chat.fork",obj("id",source,"untilMessageId","missing","expectedThreadId",source,"workspaceKey","")));
+        call("chat.fork",obj("id",source,"untilMessageId","fork-point","expectedThreadId",source,"workspaceKey",""));
+        JSONObject fork=call("state",obj());String branch=fork.getString("threadId");
+        assertNotEquals(source,branch);assertEquals(2,fork.getJSONArray("messages").length());
+        assertEquals(before,calls.size());
+        assertEquals(0,fork.getJSONArray("queuedMessages").length());
+        assertEquals(0,fork.getJSONArray("invocations").length());
+        engine.setTestTransport((method,params)->{
+            calls.add(obj("method",method,"params",new JSONObject(params.toString())));
+            return switch(method){
+                case "thread/start"->obj("thread",obj("id","remote-fork"));
+                case "thread/resume"->obj();
+                case "turn/start"->obj("turn",obj("id","fork-turn"));
+                default->throw new AssertionError(method);
+            };
+        });
+        call("chat.send",obj("text","new fork question","model","gpt-test"));
+        JSONObject turn=turns().get(turns().size()-1);
+        assertEquals("remote-fork",turn.getString("threadId"));
+        String input=turn.getJSONArray("input").toString();
+        assertTrue(input.contains("first original answer"));assertTrue(input.contains("new fork question"));
+        assertFalse(input.contains("later original question"));
+        notify("turn/completed",obj("threadId","remote-fork","turn",obj("id","fork-turn","status","completed")));
+        call("chat.resume",obj("id",source));assertEquals(3,call("state",obj()).getJSONArray("messages").length());
+    }
+
+
+    @Test public void localModelUsesRegisteredProfileAndCannotRunToolsOrAutomaticallyCallCodex()throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        JSONObject saved=call("settings.local.add",obj("baseUrl","http://127.0.0.1:11434/v1","model","local-test"));
+        String key=saved.getJSONArray("localModels").getJSONObject(0).getString("key");
+        fails(()->call("chat.agents.set",obj("agents",array(obj("id","local","model",key,"mode","write")))));
+        call("chat.agents.set",obj("agents",array(obj("id","local","model",key,"mode","chat"))));
+        call("chat.send",obj("text","@local local question","model","gpt-test"));
+        JSONObject run=launch("local");assertEquals("local",run.getString("provider"));
+        assertEquals("local-test",run.getJSONObject("localProfile").getString("model"));
+        assertTrue(run.getString("prompt").contains("local question"));
+        assertTrue(leases().isEmpty());assertEquals(0,turns().size());
+        agentEvent("local","final",obj("text","@codex this is just text","sessionId",""));
+        assertEquals(0,turns().size());assertFalse(call("state",obj()).getBoolean("busy"));
+        assertEquals("local",agentMessage(call("state",obj()),"local").getString("agent"));
+    }
+
     @Test public void steeringStopsOtherParticipantsAndPendingFollowUps()throws Exception{
         beginGroup("질문");
         agentEvent("gemini","final",obj("text","참고할 의견 @codex 이어서 검토","sessionId","g"));
@@ -283,6 +403,10 @@ public class AgentEngineTest {
         assertEquals("gemini",messages.getJSONObject(1).getString("agent"));
         assertEquals("c1",messages.getJSONObject(2).getString("id"));
         assertEquals("claude",messages.getJSONObject(3).getString("agent"));
+        assertEquals("user",messages.getJSONObject(1).getJSONArray("callers").getString(0));
+        assertEquals("user",messages.getJSONObject(3).getJSONArray("callers").getString(0));
+        assertTrue(messages.getJSONObject(1).getLong("workMs") >= 0);
+        assertTrue(messages.getJSONObject(3).getLong("workMs") >= 0);
         assertFalse(done.getBoolean("busy"));assertTrue(leases().isEmpty());
         call("chat.send",obj("text","둘째 질문","model","gpt-test"));
         String claude=launch("claude").getString("prompt"),gemini=launch("gemini").getString("prompt");
@@ -474,4 +598,64 @@ public class AgentEngineTest {
         JSONObject result=call("chat.agents.set",obj("agents",array(obj("id","claude","approvalMode","auto-review"))));
         assertEquals("auto-review",result.getJSONArray("agents").getJSONObject(0).getString("approvalMode"));
     }
+    private JSONObject quotaProvider(String id,String model,double remaining)throws Exception{
+        return obj("id",id,"state","ready","auth","signed_in","usageUpdatedAt",System.currentTimeMillis(),
+            "models",array(obj("id",model)),"usage",array(obj("label","All models","limit","session","remainingPercent",remaining)));
+    }
+    private void setupQuotaGroup(double claude,double gemini)throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("settings.delegation.save",obj("enabled",true,"threshold",10));
+        field("agentProviders",array(quotaProvider("claude","opus",claude),quotaProvider("agy","g",gemini)));
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
+    }
+    @Test public void quotaLowDelegatesBeforeLaunchingAndNeverChains()throws Exception{
+        setupQuotaGroup(5,80);
+        call("chat.send",obj("text","@claude check this","model","gpt-test"));
+        assertEquals(1,launches().size());assertEquals("gemini",launches().get(0).getString("memberId"));
+        assertTrue(launch("gemini").getString("prompt").contains("[자동 위임]"));
+        assertEquals(0,turns().size());
+        agentEvent("gemini","final",obj("text","@codex continue","sessionId","g"));
+        assertEquals(1,launches().size());assertEquals(0,turns().size());
+        JSONArray messages=call("state",obj()).getJSONArray("messages");
+        boolean recorded=false;for(int i=0;i<messages.length();i++)if("quotaDelegation".equals(messages.getJSONObject(i).optString("kind")))recorded=true;
+        assertTrue(recorded);
+    }
+    @Test public void quotaExhaustionOnlyHandsOffAfterConfirmedTermination()throws Exception{
+        setupQuotaGroup(60,80);
+        call("chat.send",obj("text","@claude review this","model","gpt-test"));
+        assertEquals(1,launches().size());
+        agentEvent("claude","error",obj("message","HTTP 429 usage limit","terminationConfirmed",true));
+        assertEquals(2,launches().size());assertEquals("gemini",launches().get(1).getString("memberId"));
+        agentEvent("gemini","error",obj("message","usage limit","terminationConfirmed",true));
+        assertEquals(2,launches().size());assertEquals(0,turns().size());
+    }
+    @Test public void uncertainExitDoesNotReplayEvenOnQuotaError()throws Exception{
+        setupQuotaGroup(60,80);
+        call("chat.send",obj("text","@claude review this","model","gpt-test"));
+        agentEvent("claude","error",obj("message","HTTP 429","terminationConfirmed",false));
+        assertEquals(1,launches().size());assertEquals(0,turns().size());
+    }
+    @Test public void runningCodexWaitsForMatchingInterruptedTurnBeforeHandingOff()throws Exception{
+        setupQuotaGroup(80,70);
+        call("chat.send",obj("text","@codex investigate","model","gpt-test"));
+        assertEquals(1,turns().size());assertEquals(0,launches().size());
+        notify("account/rateLimits/updated",obj("rateLimits",obj("primary",obj("usedPercent",95))));
+        assertTrue(calls.stream().anyMatch(c->"turn/interrupt".equals(c.optString("method"))));
+        assertEquals(0,launches().size());
+        completeCodex("interrupted");
+        assertEquals(1,launches().size());assertEquals("claude",launches().get(0).getString("memberId"));
+    }
+    @Test public void quotaHandoffIsOffByDefaultAndDisabledForBroadcastRecipients()throws Exception{
+        setupQuotaGroup(4,85);
+        call("chat.send",obj("text","@claude @gemini both answer","model","gpt-test"));
+        assertEquals(2,launches().size());
+        assertEquals("claude",launches().get(0).getString("memberId"));
+        assertEquals("gemini",launches().get(1).getString("memberId"));
+        agentEvent("claude","final",obj("text","a","sessionId","c"));
+        agentEvent("gemini","final",obj("text","b","sessionId","g"));
+        call("settings.delegation.save",obj("enabled",false,"threshold",10));
+        call("chat.send",obj("text","@claude explicit","model","gpt-test"));
+        assertEquals("claude",launches().get(2).getString("memberId"));
+    }
+
 }
