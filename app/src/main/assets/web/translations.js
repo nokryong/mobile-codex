@@ -1,5 +1,8 @@
 /* UI messages only; user/model/file content is never translated. */
 window.MobileCodexEnglish = {
+  "사용자": "User",
+  "호출: {name}": "Called by {name}",
+  "작업 시간 {time}": "Work time {time}",
   "기존 대화의 작업 폴더도 변경됩니다. 폴더를 바꿀까요?": "This changes the working folder for existing chats too. Change folder?",
   "변경 줄에 코멘트": "Comment on changed line",
   "변경 사항을 다시 열어 주세요.": "Reopen the changes view.",

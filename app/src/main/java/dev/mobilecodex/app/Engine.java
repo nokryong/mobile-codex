@@ -170,6 +170,24 @@ public final class Engine {
         final String id, runId = UUID.randomUUID().toString(), cursorId;
         final JSONObject message;
         String status = "responding";
+        private long workStarted = SystemClock.elapsedRealtime(), workMs;
+        private boolean workEnded;
+        long workTime() {
+            return workMs + (workStarted < 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - workStarted));
+        }
+        void setStatus(String next) {
+            if (!workEnded) {
+                if ("waiting".equals(next) || "approval".equals(next)) {
+                    workMs = workTime(); workStarted = -1;
+                } else if (workStarted < 0) workStarted = SystemClock.elapsedRealtime();
+            }
+            status = next;
+        }
+        void finishWork() {
+            if (workEnded) return;
+            workMs = workTime(); workStarted = -1; workEnded = true;
+            try { message.put("workMs", workMs); } catch (Exception ignored) {}
+        }
         AgentTurn(String id, JSONObject message, String cursorId) {
             this.id = id; this.message = message; this.cursorId = cursorId;
         }
@@ -177,6 +195,8 @@ public final class Engine {
     private static final class GroupRun {
         final String local;
         final Set<String> queue = new LinkedHashSet<>();
+        final Map<String, Set<String>> queueCallers = new LinkedHashMap<>();
+        JSONArray codexCallers = new JSONArray().put("user");
         final Map<String, AgentTurn> active = new LinkedHashMap<>();
         JSONArray context;
         int codexFrom = -1; boolean cancelled, codexRunning, initialDispatch = true;
@@ -2429,7 +2449,10 @@ public final class Engine {
         for (int i = messages.length() - 1; i >= 0; i--) {
             JSONObject m = messages.getJSONObject(i); if (m.optString("id").equals(id)) return m;
         }
-        JSONObject m = obj("id", id, "role", "assistant", "text", ""); messages.put(m); return m;
+        JSONObject m = obj("id", id, "role", "assistant", "text", "");
+        GroupRun run = group;
+        if (run != null && run.codexRunning && run.local.equals(active.optString("id"))) m.put("callers", run.codexCallers);
+        messages.put(m); return m;
     }
     private void onRequest(Object id, String method, JSONObject p) { onRequest(rpc, id, method, p); }
     private void onRequest(RpcClient connection, Object id, String method, JSONObject p) {
@@ -2795,7 +2818,10 @@ public final class Engine {
     }
     private void queueFollowUps(GroupRun run, JSONObject session, String text, String self) {
         // Coalesce only pending calls; a new completed reply can call the same peer again.
-        run.queue.addAll(AgentGroup.followUps(text, session, self));
+        for (String next : AgentGroup.followUps(text, session, self)) {
+            run.queue.add(next);
+            run.queueCallers.computeIfAbsent(next, key -> new LinkedHashSet<>()).add(self);
+        }
     }
     private void updateGroupCurrent(GroupRun run) {
         run.current = run.codexRunning ? AgentGroup.CODEX : run.active.values().stream().map(turn -> turn.id).findFirst().orElse("");
@@ -2834,11 +2860,13 @@ public final class Engine {
         List<String> batch = new ArrayList<>(run.queue);
         run.queue.clear();
         for (String next : batch) {
+            Set<String> sources = run.queueCallers.remove(next);
+            JSONArray callers = new JSONArray(sources == null ? List.of("user") : sources);
             if (next.equals(AgentGroup.CODEX)) {
-                startCodexForGroup(run, owner);
+                startCodexForGroup(run, owner, callers);
             } else {
                 JSONObject member = AgentGroup.member(owner, next);
-                if (member != null) startAgent(run, owner, member);
+                if (member != null) startAgent(run, owner, member, callers);
             }
         }
         updateGroupCurrent(run);
@@ -2848,7 +2876,8 @@ public final class Engine {
         } else { persist(); publish(); }
     }
     /** Codex can be called by a completed batch, after its project writers finish. */
-    private void startCodexForGroup(GroupRun run, JSONObject session) {
+    private void startCodexForGroup(GroupRun run, JSONObject session, JSONArray callers) {
+        run.codexCallers = callers;
         try {
             if (active != session || !run.local.equals(threadId)) return;
             if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
@@ -2888,10 +2917,10 @@ public final class Engine {
         if (testAgentTransport != null) testAgentTransport.handle("agents.stop", obj("runId", runId), (r, e) -> {});
         else if (agentBridge != null) agentBridge.stop(runId);
     }
-    private void startAgent(GroupRun run, JSONObject owner, JSONObject member) {
+    private void startAgent(GroupRun run, JSONObject owner, JSONObject member, JSONArray callers) {
         String id = member.optString("id"), mode = member.optString("mode", "chat"), key = owner.optString("workspaceKey");
         JSONObject message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", id, "agentName", AgentGroup.name(id),
-            "text", "", "status", "streaming", "createdAt", System.currentTimeMillis());
+            "text", "", "status", "streaming", "createdAt", System.currentTimeMillis(), "callers", callers);
         AgentTurn turn = new AgentTurn(id, message, lastMessageId(run.context));
         run.active.put(turn.runId, turn);
         try {
@@ -2932,12 +2961,12 @@ public final class Engine {
             switch (data.optString("kind")) {
                 case "session" -> { if (member != null) { member.put("nativeSession", data.optString("id")); persist(); } }
                 case "status" -> {
-                    if (!Set.of("waiting", "approval").contains(turn.status)) turn.status = "working";
+                    if (!Set.of("waiting", "approval").contains(turn.status)) turn.setStatus("working");
                     publish();
                 }
                 case "delta" -> {
                     String delta = data.optString("text"); if (delta.isEmpty()) return;
-                    turn.status = "responding"; message.put("text", message.optString("text") + delta);
+                    turn.setStatus("responding"); message.put("text", message.optString("text") + delta);
                     if (appendAgentMessage(owner, turn)) { persist(); publish(); }
                     else if (run.local.equals(threadId)) event("message.delta", obj("threadId", run.local, "id", message.optString("id"), "delta", delta));
                 }
@@ -2958,6 +2987,7 @@ public final class Engine {
         } catch (Exception e) { error("chat.send", obj("threadId", run.local, "message", unwrap(e).getMessage()), e); }
     }
     private void endAgentTurn(GroupRun run, AgentTurn turn) {
+        turn.finishWork();
         roomLeases.remove(turn.runId); run.active.remove(turn.runId);
         if (run.writer.equals(turn.runId)) run.writer = "";
         if (roomCommand != null && turn.runId.equals(roomCommandRunId)) roomCommand.destroy();
@@ -2974,7 +3004,7 @@ public final class Engine {
         cancelGroup(run, true);
     }
     private void cancelGroup(GroupRun run, boolean interruptCodex) {
-        run.cancelled = true; run.queue.clear();
+        run.cancelled = true; run.queue.clear(); run.queueCallers.clear();
         if (interruptCodex && run.codexRunning) {
             String running = runningTurns.getOrDefault(run.local, "");
             JSONObject owner = session(run.local);
@@ -3015,16 +3045,16 @@ public final class Engine {
         }
         AgentConsent request = new AgentConsent(run, turn, p, reply);
         if (!validConsent(request) || agentConsents.size() >= 32) { reply.complete(obj("allow", false), null); return; }
-        agentConsents.add(request); turn.status = "waiting"; drainAgentConsents(); publish();
+        agentConsents.add(request); turn.setStatus("waiting"); drainAgentConsents(); publish();
     }
     private void grantConsent(AgentConsent request, boolean allowed) {
         boolean grant = allowed && validConsent(request) && canWrite(request);
         if (grant) {
-            request.group.writer = request.turn.runId; request.turn.status = "working";
+            request.group.writer = request.turn.runId; request.turn.setStatus("working");
             JSONObject lease = roomLeases.get(request.turn.runId);
             // A single grant is bound to this exact tool and arguments, never a reusable bypass.
             try { lease.put("grant", obj("name", request.params.optString("title"), "detail", request.params.optString("detail"))); } catch (Exception ignored) {}
-        } else request.turn.status = "responding";
+        } else request.turn.setStatus("responding");
         request.reply.complete(obj("allow", grant), null);
     }
     private void drainAgentConsents() {
@@ -3043,7 +3073,7 @@ public final class Engine {
             String detail = request.params.optString("detail");
             Approval approval = new Approval(AgentGroup.name(request.turn.id) + " · " + request.params.optString("title"),
                 detail.length() > 12000 ? detail.substring(0, 12000) + "\n…" : detail);
-            pendingApproval = approval; agentApproval = approval; activeAgentConsent = request; request.turn.status = "approval";
+            pendingApproval = approval; agentApproval = approval; activeAgentConsent = request; request.turn.setStatus("approval");
             try { JSONObject owner = session(request.group.local); if (owner != null) owner.put("approvalPending", true); } catch (Exception ignored) {}
             ScheduledFuture<?> timeout = approvalTimer.schedule(() -> approval.decision.complete(false), 3, TimeUnit.MINUTES);
             approval.decision.whenCompleteAsync((approved, error) -> {

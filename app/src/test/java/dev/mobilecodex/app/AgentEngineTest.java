@@ -283,6 +283,10 @@ public class AgentEngineTest {
         assertEquals("gemini",messages.getJSONObject(1).getString("agent"));
         assertEquals("c1",messages.getJSONObject(2).getString("id"));
         assertEquals("claude",messages.getJSONObject(3).getString("agent"));
+        assertEquals("user",messages.getJSONObject(1).getJSONArray("callers").getString(0));
+        assertEquals("user",messages.getJSONObject(3).getJSONArray("callers").getString(0));
+        assertTrue(messages.getJSONObject(1).getLong("workMs") >= 0);
+        assertTrue(messages.getJSONObject(3).getLong("workMs") >= 0);
         assertFalse(done.getBoolean("busy"));assertTrue(leases().isEmpty());
         call("chat.send",obj("text","둘째 질문","model","gpt-test"));
         String claude=launch("claude").getString("prompt"),gemini=launch("gemini").getString("prompt");

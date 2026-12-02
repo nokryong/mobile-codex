@@ -1813,3 +1813,16 @@ test('deleting unrelated projects and conversations remains available during Cod
   assert.deepEqual(calls.find(c=>c.action==='chat.delete').args,{id:'b-chat'});
  }
 });
+
+
+test('markdown table supports optional edges, alignment and inline code pipes',async()=>{
+ const {w,snapshot}=setup();await tick();
+ const text='Name | Value\n:--- | ---:\nA | '+String.fromCharCode(96)+'x|y'+String.fromCharCode(96);
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'parity-table',role:'assistant',text}]});
+ await tick();
+ const table=w.document.querySelector('.markdown-table');assert.ok(table);
+ assert.equal(table.querySelectorAll('th').length,2);
+ assert.equal(table.querySelectorAll('td').length,2);
+ assert.equal(table.querySelector('td code').textContent,'x|y');
+ assert.equal(table.querySelectorAll('th')[1].style.textAlign,'right');
+});

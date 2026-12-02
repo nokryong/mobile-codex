@@ -1059,7 +1059,14 @@
   function agentSpeaker(m) {
     const name = m.agent ? (m.agentName || m.agent) : 'Codex', label = node('div', null, 'agent-speaker');
     const avatar = node('span', name.slice(0, 1), 'agent-avatar'); avatar.dataset.agent = m.agent || 'codex'; avatar.setAttribute('aria-hidden', 'true');
-    label.append(avatar, node('strong', name)); return label;
+    label.append(avatar, node('strong', name));
+    const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini'})[id]).filter(Boolean) : [];
+    if (callers.length) label.append(node('span',t('호출: {name}',{name:callers.join(', ')}),'agent-call-source'));
+    if (typeof m.workMs === 'number' && Number.isFinite(m.workMs) && m.workMs >= 0) {
+      const sec=Math.floor(m.workMs/1000),time=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+      label.append(node('span',t('작업 시간 {time}',{time}),'agent-work-time'));
+    }
+    return label;
   }
   function drawMessages() {
     const messages = state.messages || [];
@@ -1077,7 +1084,7 @@
       el.classList.toggle('agent-message', !!m.agent);
       const agentPack = m.agent ? agentCharacter(m.agent) : null;
       const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
-      const signature = JSON.stringify([m.agent, m.agentName, agentPack?.id, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
+      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, agentPack?.id, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey()]);
       if (el.dataset.signature !== signature) {
         el.dataset.signature = signature;
         if (m.role === 'user') {

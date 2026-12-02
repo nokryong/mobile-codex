@@ -99,3 +99,7 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .agent-avatar.agent-avatar-image.chat-character { margin: 0; padding: 0; background: var(--surface); object-fit: cover; box-shadow: inset 0 0 0 1px var(--border); }
 .agents-toggle .agent-avatar.agent-avatar-image.chat-character { width: 20px; height: 20px; }
 .agent-row .agent-avatar.agent-avatar-image.chat-character { width: 30px; height: 30px; }
+
+/* Group message metadata from CodePet's invocation tracking. */
+.agent-speaker { flex-wrap: wrap; }
+.agent-call-source, .agent-work-time { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
