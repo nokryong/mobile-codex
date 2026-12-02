@@ -22,7 +22,7 @@ Implement equivalent behavior rather than copying Electron code or bypassing And
 | Global CLI instructions (b23acd2) | Extend settings to real Claude/AGY instruction files under provider-specific homes; atomic edits and safe path validation. |
 | Safe local links (d38dd4a, fcfd763) | Resolve via SAF/current workspace; no executable launches, no arbitrary path grants. |
 | Group steering and queue (6ca3610, b5e220e, 979e6e9) | Engine-owned persistent message queue with target identity, clear turn-bound steering, no duplicate replay, cancel/retry and app restart tests. Preserve lease and approval boundaries. |
-| Quota fallback (c7e97c7, 2aef0ee, c47e6e8) | Choose eligible participants only, check account/CLI quota, explicit handoff attribution, bounded retries, same permission policy, no rerun of side effects. |
+| Quota fallback (c7e97c7, 2aef0ee, c47e6e8) | Cross-provider handoff only, opt-in, eligible participants and known quota, explicit attribution, bounded retries, same permission policy, no rerun of side effects. Never delegate from Codex to another Codex identity/account or automatically switch Codex accounts because of quota. |
 | Work timers and per-account invocation history (0c4353e, 67321ff) | Extend completed metadata to running/paused timer, account-level counts, Codex timing and per-account diagnostics. |
 | Thread forks (00312dc), worktrees (3c0a28e) | Use supported app-server/CLI fork/session APIs; isolate worktree writes; test SAF and native Git environments. |
 | Git hunk stage/revert (dd2eb44) | Native patch application with revision/diff validation, read-only guard and confirmation; reject stale hunks. |
@@ -42,3 +42,10 @@ Windows-specific app/desktop repair, Electron-only renderer management and macOS
 - Added live per-participant timers, Codex turn elapsed time, and up to 200 durable recent invocation records per conversation. Codex is grouped by its saved account profile; Claude/Gemini are grouped by provider because the current CLI bridge exposes one connected profile per provider, not independent stable account identities. Invited agent working duration excludes approval/writer waits; Codex displays elapsed turn duration including waits.
 - No automatic account switch or quota-triggered delegation is introduced. Cross-provider automatic handoff remains unimplemented: quota/failure receipt and explicit permission/side-effect validation would be required. Desktop per-recipient queue/steering is approximated by mobile's entire-group FIFO, not claimed as identical.
 - Added native regression cases and DOM tests; full Android/Node/Playwright runs are required before final merge.
+
+## Mandatory quota delegation boundary (owner instruction)
+
+- Reject Codex → Codex automatic quota handoffs by canonical provider identity, regardless of account key, profile, model, alias or display name. This applies before launch, at a low-quota threshold during execution and after a quota-exhaustion error.
+- Never call account-switching APIs from quota handoff, and never use a chain through another provider to continue on a different Codex account. Existing explicit user-initiated account selection remains separate.
+- When cross-provider handoff is implemented, eligible invited Claude/Gemini peers may be considered under opt-in settings and existing permissions, only when continuation will not duplicate an uncertain request or side effect. Otherwise stop/pause and surface the quota condition.
+- Acceptance tests must cover two different Codex account keys, differing aliases/models, low-quota and exhausted outcomes, and ensure no automatic account switch occurs. CodePet main's `pickDelegate` already filters the Codex-to-Codex pair by provider ID. Mobile-codex currently has no automatic quota delegation; this is a mandatory implementation constraint, not a claim that a new runtime delegation feature has shipped.
