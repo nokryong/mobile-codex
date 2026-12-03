@@ -2951,13 +2951,18 @@ public final class Engine {
                         // package versions may already have disappeared from rolling mirrors.
                         // PRoot maps guest root to the app UID, so pacman's default
                         // DownloadUser=alpm cannot write the app-owned sync directory.
-                        // A freshly extracted rootfs also has no python package, and Sign in
-                        // can be pressed before Install CLI, so provision it for every action.
+                        String configureDownloadUser =
+                            "if [ \"$(pacman-conf DownloadUser 2>/dev/null)\" != root ]; then "
+                            + "sed -i -e '/^[[:space:]]*DownloadUser[[:space:]]*=/d' "
+                            + "-e '/^[[:space:]]*\\[options\\][[:space:]]*$/a DownloadUser = root' /etc/pacman.conf && "
+                            + "[ \"$(pacman-conf DownloadUser)\" = root ] || { echo 'Could not configure the guest pacman download user.' >&2; exit 1; }; fi; ";
+                        // Sign in can be pressed before Install CLI on a rootfs without Python.
                         // stdout belongs to the JSONL protocol; surface pacman progress on stderr.
-                        String bootstrap="grep -q '^DownloadUser = root$' /etc/pacman.conf 2>/dev/null || { sed -i '/^DownloadUser/d' /etc/pacman.conf; echo 'DownloadUser = root' >> /etc/pacman.conf; }; "
-                            +(action.equals("install")
-                                ?"pacman -Syyu --noconfirm --needed python curl ca-certificates >&2 && "
-                                :"if ! /usr/bin/python3 -c 'import sys' >/dev/null 2>&1; then pacman -Syyu --noconfirm --needed python curl ca-certificates >&2 || exit $?; fi; ");
+                        String installPackages = "pacman -Syyu --noconfirm --needed python curl ca-certificates >&2";
+                        String bootstrap = action.equals("install")
+                            ? configureDownloadUser + installPackages + " && "
+                            : "if ! /usr/bin/python3 -c 'import sys' >/dev/null 2>&1; then "
+                                + configureDownloadUser + installPackages + " || exit $?; fi; ";
                         ProcessBuilder builder=linux.command(bootstrap+"exec /usr/bin/python3 /workspace/provider-runtime.py "+provider+" "+action,directory,codexHome.root(),runtimeAliases());
                         reply.complete(obj("argv",new JSONArray(builder.command())),null);
                     }

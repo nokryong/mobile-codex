@@ -152,7 +152,13 @@ test('immediate resend waits for the cancelled CLI and uses a fresh process',{ti
  const next=await provider.run({...input,room:{...input.room,runId:'two'},prompt:'new',signal:new AbortController().signal});
  assert.equal(await old,true);assert.equal(next.text,'answer-1');assert.equal(launches,2);
 });
-const installBootstrap=JSON.parse('"'+engineSource.match(/String bootstrap=action.equals\("install"\)\?"([^"\n]+)"/)[1]+'"');
+const configureDownloadUser=engineSource.match(/String configureDownloadUser =\s*([\s\S]+?";)/)[1]
+ .match(/"(?:[^"\\]|\\.)*"/g).map(literal=>JSON.parse(literal)).join('')
+ .replaceAll('pacman-conf','fixture_pacman_conf').replace('/etc/pacman.conf','./pacman.conf');
+const installPackages=JSON.parse(engineSource.match(/String installPackages = (".*");/)[1]);
+const installBootstrap=configureDownloadUser+installPackages+' && ';
+const freshPacmanConfig='[options]\nDownloadUser = alpm\n\n[aur]\nInclude = /etc/pacman.d/mirrorlist\n';
+const configuredPacmanConfig=freshPacmanConfig.replace('alpm','root');
 
 for(const id of ['claude','agy'])test(id+' installer waits for explicit answers and forwards y/n/Enter to its child',{timeout:10000},async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-input-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -180,12 +186,18 @@ output('PROMPT_0');readline.createInterface({input:process.stdin}).on('line',lin
 // Exercise the shipped shell prefix through the real setup process/event reader.
 // The fixture models a rootfs sync DB that -Sy considers current even though its
 // package URLs are gone. It performs no downloads or changes to the host system.
-async function bootstrapFixture(t,bootstrap,offline=false){
+async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacmanConfig){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-bootstrap-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const configPath=path.join(root,'pacman.conf');
+ fs.writeFileSync(configPath,pacmanConfig);
  const events=[];let finished;const done=new Promise(resolve=>finished=resolve);
  const provider=new CliProvider('claude',{root,host:async()=>({}),emit:(name,data)=>{events.push({name,...data});if(data.kind==='exit')finished(data.code);}});
  provider.check=async()=>provider.cap;t.after(()=>provider.dispose());
- const pacman=String.raw`pacman() {
+ const pacman=String.raw`fixture_pacman_conf() {
+   awk '/^\[/ { in_options = ($0 == "[options]") }
+        in_options && $1 == "DownloadUser" && $2 == "=" { print $3 }' ./pacman.conf
+ }
+ pacman() {
    printf 'Synchronizing package databases...\n'
    if [ "$fixture_offline" = yes ]; then printf 'error: repository unavailable\n' >&2; return 1; fi
    case "$*" in
@@ -195,8 +207,10 @@ async function bootstrapFixture(t,bootstrap,offline=false){
  }
  `;
  const marker=`printf '%s\\n' '{"kind":"output","text":"OFFICIAL_INSTALLER_STARTED"}'`;
- provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{env:{...process.env,fixture_offline:offline?'yes':'no'},stdio:['pipe','pipe','pipe'],windowsHide:true});
- await provider.setupStart('install');return {code:await done,events};
+ provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{cwd:root,env:{...process.env,fixture_offline:offline?'yes':'no'},stdio:['pipe','pipe','pipe'],windowsHide:true});
+ await provider.setupStart('install');
+ const code=await done;
+ return {code,events,pacmanConfig:fs.readFileSync(configPath,'utf8')};
 }
 
 test('CLI installation refreshes stale sync metadata and streams bootstrap diagnostics without corrupting JSONL',{skip:!shell,timeout:10000},async t=>{
@@ -204,8 +218,19 @@ test('CLI installation refreshes stale sync metadata and streams bootstrap diagn
  assert.equal(before.code,1);assert.ok(before.events.some(e=>e.text?.includes('404')));
  const after=await bootstrapFixture(t,installBootstrap);
  assert.equal(after.code,0);assert.ok(after.events.some(e=>e.text?.includes('Synchronizing package databases')));
+ assert.equal(after.pacmanConfig,configuredPacmanConfig);
  assert.ok(after.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
  assert.ok(!after.events.some(e=>e.text?.includes('CLI 출력을 읽지 못했습니다.')));
+});
+
+test('package setup repairs a misplaced download user and preserves a configured guest',{skip:!shell,timeout:10000},async t=>{
+ const misplaced=freshPacmanConfig.replace('DownloadUser = alpm\n','')+'DownloadUser = root\n';
+ const repaired=await bootstrapFixture(t,installBootstrap,false,misplaced);
+ assert.equal(repaired.code,0);
+ assert.equal(repaired.pacmanConfig,configuredPacmanConfig);
+ const initialized=await bootstrapFixture(t,installBootstrap,false,configuredPacmanConfig+'# existing configuration\n');
+ assert.equal(initialized.code,0);
+ assert.equal(initialized.pacmanConfig,configuredPacmanConfig+'# existing configuration\n');
 });
 
 test('failed package synchronization keeps diagnostics and never starts the official CLI installer',{skip:!shell,timeout:10000},async t=>{
