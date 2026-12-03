@@ -344,10 +344,16 @@ def main():
         options = ['stable'] if args.provider == 'claude' else []
         sys.exit(terminal(['/bin/bash', str(installer), *options], env))
     elif args.action == 'login':
+        if not Path(binary).is_file():
+            emit(kind='runtime-error', message='CLI 설치를 눌러 앱 내부 Linux에 설치해 주세요.')
+            sys.exit(1)
         # agy has no login command: after signing in it stays open as an agent, so the
         # user ends it with the app's finish button. Never run a second agy alongside it.
         sys.exit(terminal([binary, 'auth', 'login'] if args.provider == 'claude' else [binary], env, onboarding=args.provider == 'agy'))
     else:
+        if not Path(binary).is_file():
+            emit(kind='runtime-error', message='CLI 설치를 눌러 앱 내부 Linux에 설치해 주세요.')
+            sys.exit(1)
         config = json.loads(Path('/workspace/run.json').read_text(encoding='utf-8'))
         configure(args.provider, config, env)
         os.execve(binary, arguments(args.provider, binary, config), env)

@@ -16,6 +16,7 @@ public class DevToolsTest {
         assertEquals(prefix.getAbsolutePath(), env.get("PYTHONHOME"));
         assertEquals(new File(home, "python-packages").getAbsolutePath(), env.get("PYTHONUSERBASE"));
         assertEquals(new File(home, "node-packages").getAbsolutePath(), env.get("npm_config_prefix"));
+        assertEquals(lib.getAbsolutePath() + File.pathSeparator + new File(prefix, "lib").getAbsolutePath(), env.get("LD_LIBRARY_PATH"));
         assertEquals(new File(lib, "libmc_exec.so").getAbsolutePath(), env.get("LD_PRELOAD"));
         assertEquals(new File(lib, "libnode.so").getAbsolutePath(), env.get("MC_NODE"));
         assertTrue(env.get("PATH").contains("/node-packages/bin:"));
