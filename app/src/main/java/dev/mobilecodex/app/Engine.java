@@ -2949,8 +2949,15 @@ public final class Engine {
                         // Rootfs snapshots can retain sync databases whose timestamps make -Sy
                         // skip a download. Force fresh metadata before the full upgrade; old
                         // package versions may already have disappeared from rolling mirrors.
+                        // PRoot maps guest root to the app UID, so pacman's default
+                        // DownloadUser=alpm cannot write the app-owned sync directory.
+                        // A freshly extracted rootfs also has no python package, and Sign in
+                        // can be pressed before Install CLI, so provision it for every action.
                         // stdout belongs to the JSONL protocol; surface pacman progress on stderr.
-                        String bootstrap=action.equals("install")?"pacman -Syyu --noconfirm --needed python curl ca-certificates >&2 && ":"";
+                        String bootstrap="grep -q '^DownloadUser = root$' /etc/pacman.conf 2>/dev/null || { sed -i '/^DownloadUser/d' /etc/pacman.conf; echo 'DownloadUser = root' >> /etc/pacman.conf; }; "
+                            +(action.equals("install")
+                                ?"pacman -Syyu --noconfirm --needed python curl ca-certificates >&2 && "
+                                :"if ! /usr/bin/python3 -c 'import sys' >/dev/null 2>&1; then pacman -Syyu --noconfirm --needed python curl ca-certificates >&2 || exit $?; fi; ");
                         ProcessBuilder builder=linux.command(bootstrap+"exec /usr/bin/python3 /workspace/provider-runtime.py "+provider+" "+action,directory,codexHome.root(),runtimeAliases());
                         reply.complete(obj("argv",new JSONArray(builder.command())),null);
                     }

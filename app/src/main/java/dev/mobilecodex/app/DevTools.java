@@ -119,7 +119,8 @@ final class DevTools {
         env.put("MC_PREFIX", usr); env.put("MC_NATIVE_DIR", lib);
         env.put("MC_NODE", new File(nativeDir, manifest.getJSONObject("commands").getJSONObject("node").getString("native")).getAbsolutePath());
         env.put("MC_PYTHON", new File(nativeDir, manifest.getJSONObject("commands").getJSONObject("python3").getString("native")).getAbsolutePath());
-        env.put("LD_LIBRARY_PATH", lib); env.put("LD_PRELOAD", new File(nativeDir, "libmc_exec.so").getAbsolutePath());
+        env.put("LD_LIBRARY_PATH", lib + File.pathSeparator + new File(usr, "lib").getAbsolutePath());
+        env.put("LD_PRELOAD", new File(nativeDir, "libmc_exec.so").getAbsolutePath());
         env.put("PATH", aliases.getAbsolutePath() + ":" + usr + "/bin:" + home.getAbsolutePath() + "/node-packages/bin:" + home.getAbsolutePath() + "/python-packages/bin:" + lib + ":/system/bin:/system/xbin");
         env.put("TMPDIR", cache.getAbsolutePath()); env.put("TMP", cache.getAbsolutePath()); env.put("TEMP", cache.getAbsolutePath());
         env.put("SHELL", "/system/bin/sh"); env.put("LANG", "C.UTF-8");
