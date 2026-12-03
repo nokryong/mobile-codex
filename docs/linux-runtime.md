@@ -43,7 +43,7 @@ mc-linux -- /bin/bash -lc 'pwd && command -v python && command -v gcc'
 
 `LinuxRuntime.java`가 설치 상태·명시적 활성화·다운로드·취소를 관리합니다. 루트 파일 시스템 URL, 압축 크기, SHA-256, 최대 해제 크기는 `assets/linux/manifest.json`에 고정합니다. `runtime.py`는 검증된 아카이브를 별도 준비 폴더에 해제하고, 경로 이탈·링크 경유 쓰기·특수 파일·크기 상한을 검사합니다. 설치 확인 후 준비 폴더를 원자적으로 교체합니다.
 
-PRoot와 loader는 Android가 APK에서 설치하는 `nativeLibraryDir`에 둡니다. 기존 Android Python을 통해 실행 스크립트를 시작한 뒤 PRoot 진입 시 Android 동적 로더·Python 환경을 전달하지 않습니다. Codex app-server는 계속 기존 Android 실행 파일을 사용합니다. 일반 Chat WebView와 로그인 경로도 유지합니다.
+PRoot와 loader는 Android가 APK에서 설치하는 `nativeLibraryDir`에 둡니다. 기존 Android Python을 통해 실행 스크립트를 시작한 뒤 PRoot 진입 시 Android 동적 로더·Python 환경을 전달하지 않습니다. 준비된 Linux Codex 런타임이 선택된 경우, 음성 또는 라이브 원격 연결을 사용하지 않는 일반 시작에서 Linux app-server를 사용할 수 있습니다. 선택된 Linux 실행 파일이 없거나 음성·라이브 원격 연결로 시작하는 경우에는 기존 Android app-server를 사용합니다.
 
 `mc-linux -- <명령>`의 구분자는 앱 실행기가 소비합니다. PRoot는 별도 `--`를 지원하지 않으므로 옵션 뒤에 실행할 명령을 바로 전달합니다. 명령 이후의 인수와 구분자는 그대로 유지합니다.
 

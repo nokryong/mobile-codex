@@ -26,11 +26,15 @@ The APK-opening app may separately require **Allow from this source**. Menu name
 
 Mobile Codex is an independent Android client built around the Codex app-server. It bundles an Android port of Codex, Python, Node.js, and Git, so you do not need to install Termux or keep a separate PC server running.
 
-**0.4.6** · **ARM64 / Android 10+** · Created by [nokryong](https://github.com/nokryong)
+**0.4.7** · **ARM64 / Android 10+** · Created by [nokryong](https://github.com/nokryong)
 
 [Download APK](https://github.com/nokryong/mobile-codex/releases/latest) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
 
 > This is not an official OpenAI app. Model inference requires an internet connection and an account with Codex access. The Codex process and file/command tools run on your Android device.
+
+## 0.4.7 update
+
+- Fixed the bundled Python library lookup and Linux guest setup for Claude and Antigravity. Thanks to [nightshadecf for PR #108](https://github.com/nokryong/mobile-codex/pull/108). [Release notes](docs/releases/0.4.7.md).
 
 ## 0.4.6 update
 
