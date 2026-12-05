@@ -334,7 +334,9 @@ public final class Engine {
         JSONArray summaries = new JSONArray();
         for (int i = sessions.length() - 1; i >= 0; i--) {
             JSONObject s = sessions.optJSONObject(i);
-            if (s != null && !s.optBoolean("deletionPending")) summaries.put(obj("id", s.optString("id"), "title", s.optString("title"),
+            if (s == null || s.optBoolean("deletionPending")) continue;
+            String title = s.optString("title");
+            summaries.put(obj("id", s.optString("id"), "title", "음성 대화".equals(title) ? t(title) : title,
                 "workspace", s.optString("workspace"), "workspaceKey", s.optString("workspaceKey"), "projectId", documents.projectId(s.optString("workspaceKey")),
                 "busy", runningTurns.containsKey(s.optString("id")) || s.optJSONObject("proOperation") != null || groupRunning(s.optString("id")),
                 "approvalPending", s.optBoolean("approvalPending")));
@@ -599,6 +601,9 @@ public final class Engine {
         String model = resolvedModel(args.optString("model"));
         JSONObject config = obj();
         if (!args.optString("effort").isBlank()) config.put("model_reasoning_effort", args.getString("effort"));
+        if (processRelease != null && "workspace-write".equals(permissionMode))
+            config.put("sandbox_workspace_write", obj("writable_roots", array(), "network_access", false,
+                "exclude_tmpdir_env_var", false, "exclude_slash_tmp", false));
         JSONObject params = threadStartParams(model);
         params.put("config", config);
         params.put("serviceTier", args.optBoolean("fastMode") ? fastServiceTier(model) : "default");
@@ -642,21 +647,30 @@ public final class Engine {
             default -> "workspaceWrite";
         };
     }
+    private JSONObject linuxLiveSandboxPolicy() {
+        String type = linuxLiveSandboxType();
+        JSONObject policy = obj("type", type);
+        if (!type.equals("dangerFullAccess")) policy.put("networkAccess", false);
+        if (type.equals("workspaceWrite")) policy.put("writableRoots", new JSONArray())
+            .put("excludeTmpdirEnvVar", false).put("excludeSlashTmp", false);
+        return policy;
+    }
+    private boolean matchesLinuxLiveSandbox(JSONObject policy) {
+        if (policy == null || !linuxLiveSandboxType().equals(policy.optString("type"))) return false;
+        if ("dangerFullAccess".equals(policy.optString("type"))) return true;
+        if (!Boolean.FALSE.equals(policy.opt("networkAccess"))) return false;
+        if (!"workspaceWrite".equals(policy.optString("type"))) return true;
+        JSONArray roots = policy.optJSONArray("writableRoots");
+        return roots != null && roots.length() == 0 && Boolean.FALSE.equals(policy.opt("excludeTmpdirEnvVar"))
+            && Boolean.FALSE.equals(policy.opt("excludeSlashTmp"));
+    }
     private void updateLinuxLiveSettings(String model, String effort, String serviceTier, JSONObject resumed) throws Exception {
         String remote = activeCodexThreadId();
         JSONObject settings = obj("threadId", remote, "approvalPolicy", approvalPolicy(),
             "approvalsReviewer", approvalsReviewer(), "serviceTier", serviceTier);
         if (!model.isBlank()) settings.put("model", model);
         if (!effort.isBlank()) settings.put("effort", effort);
-        String targetSandbox = linuxLiveSandboxType();
-        JSONObject currentSandbox = resumed.optJSONObject("sandbox");
-        if (currentSandbox == null || !targetSandbox.equals(currentSandbox.optString("type"))) {
-            JSONObject policy = obj("type", targetSandbox);
-            if (!targetSandbox.equals("dangerFullAccess")) policy.put("networkAccess", false);
-            if (targetSandbox.equals("workspaceWrite")) policy.put("writableRoots", new JSONArray())
-                .put("excludeTmpdirEnvVar", true).put("excludeSlashTmp", true);
-            settings.put("sandboxPolicy", policy);
-        }
+        if (!matchesLinuxLiveSandbox(resumed.optJSONObject("sandbox"))) settings.put("sandboxPolicy", linuxLiveSandboxPolicy());
         // A resume of a loaded thread can return its old model and policy.
         call("thread/settings/update", settings);
         requireLinuxLiveSettings(call("thread/resume", obj("threadId", remote, "excludeTurns", true)), model);
@@ -665,9 +679,10 @@ public final class Engine {
         String model = effective.optString("model");
         if (!requested.isBlank() && !requested.equals(model))
             throw new IOException(t("Linux 음성에 선택한 모델을 적용하지 못했습니다.") + " " + requested);
-        JSONObject sandbox = effective.optJSONObject("sandbox");
-        if (sandbox == null || !linuxLiveSandboxType().equals(sandbox.optString("type"))
-                || !approvalPolicy().equals(effective.optString("approvalPolicy")))
+        String reviewer = effective.optString("approvalsReviewer");
+        if ("guardian_subagent".equals(reviewer)) reviewer = "auto_review";
+        if (!matchesLinuxLiveSandbox(effective.optJSONObject("sandbox"))
+                || !approvalPolicy().equals(effective.optString("approvalPolicy")) || !approvalsReviewer().equals(reviewer))
             throw new IOException(t("Linux 음성에 선택한 권한을 적용하지 못했습니다."));
     }
     private void clearLive(String reason) {

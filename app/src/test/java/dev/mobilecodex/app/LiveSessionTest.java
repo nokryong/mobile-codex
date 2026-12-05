@@ -65,6 +65,22 @@ public class LiveSessionTest {
         assertTrue(live.getString("prompt").contains("Korean"));
         assertTrue(thread.getJSONArray("dynamicTools").length()>0);
     }
+    @Test public void removingAnOptedInLinuxInstallationRestoresBundledLive() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        var marker = context.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready");
+        java.nio.file.Files.createDirectories(marker.getParent());
+        try (var manifest = context.getAssets().open("linux/manifest.json")) {
+            String id = new JSONObject(new String(manifest.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).getString("id");
+            java.nio.file.Files.writeString(marker, id);
+        }
+        call("linux.enable", obj("enabled", true));
+        assertTrue(call("linux.voice", obj("enabled", true)).getBoolean("voiceEnabled"));
+        call("linux.remove", obj());
+        assertFalse(call("linux.status", obj()).getBoolean("voiceEnabled"));
+        assertFalse(context.getSharedPreferences("settings", 0).contains("voiceEnabled"));
+        call("live.start", args("bundled"));
+        assertFalse(params("thread/realtime/start").getBoolean("clientManagedHandoffs"));
+    }
     @Test public void linuxLiveUpdatesAndVerifiesAnAlreadyLoadedThreadsSettings() throws Exception {
         call("live.start", args("one")); call("live.stop", obj("key", "one"));
         field("processRelease", new File("official-linux"));
@@ -76,7 +92,7 @@ public class LiveSessionTest {
             return switch (method) {
                 case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
                 case "thread/resume" -> updated[0]
-                    ? obj("model", "next-model", "sandbox", obj("type", "dangerFullAccess"), "approvalPolicy", "never")
+                    ? obj("model", "next-model", "sandbox", obj("type", "dangerFullAccess"), "approvalPolicy", "never", "approvalsReviewer", "user")
                     : obj("model", "selection-ignored", "sandbox", obj("type", "workspaceWrite"), "approvalPolicy", "on-request");
                 case "thread/settings/update" -> { updated[0] = true; yield obj(); }
                 case "thread/realtime/start" -> { assertTrue(updated[0]); yield obj(); }
@@ -89,6 +105,33 @@ public class LiveSessionTest {
         assertEquals("next-model", settings.getString("model"));
         assertEquals("dangerFullAccess", settings.getJSONObject("sandboxPolicy").getString("type"));
         assertEquals("never", settings.getString("approvalPolicy"));
+    }
+    @Test public void sameTypeLinuxResumeNormalizesRootsAndNetworkAndChecksReviewer() throws Exception {
+        call("live.start", args("old")); call("live.stop", obj("key", "old"));
+        field("processRelease", new File("official-linux"));
+        field("approvalMode", "auto-review");
+        JSONObject expected = obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+            "excludeTmpdirEnvVar", false, "excludeSlashTmp", false);
+        boolean[] updated = {false};
+        String[] reviewer = {"user"};
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> obj("model", "selected-model", "approvalPolicy", "on-request", "approvalsReviewer", reviewer[0],
+                    "sandbox", updated[0] ? expected : obj("type", "workspaceWrite", "networkAccess", true,
+                        "writableRoots", array("/unintended"), "excludeTmpdirEnvVar", true, "excludeSlashTmp", true));
+                case "thread/settings/update" -> { updated[0] = true; yield obj(); }
+                case "thread/realtime/start" -> obj();
+                default -> throw new AssertionError(method);
+            };
+        });
+        fails("live.start", args("wrong-reviewer"));
+        assertEquals("auto_review", params("thread/settings/update").getString("approvalsReviewer"));
+        assertEquals(expected.toString(), params("thread/settings/update").getJSONObject("sandboxPolicy").toString());
+        reviewer[0] = "guardian_subagent";
+        call("live.start", args("matching-reviewer"));
+        assertEquals("matching-reviewer", params("thread/realtime/start").getString("realtimeSessionId"));
     }
     @Test public void linuxLiveRejectsAnUnexpectedRuntimeModelBeforeConnectingAudio() throws Exception {
         field("processRelease", new File("official-linux"));
@@ -110,7 +153,8 @@ public class LiveSessionTest {
             return switch (method) {
                 case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
                 case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
-                    "sandbox", obj("type", "workspaceWrite"), "approvalPolicy", "on-request");
+                    "sandbox", obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+                        "excludeTmpdirEnvVar", false, "excludeSlashTmp", false), "approvalPolicy", "on-request", "approvalsReviewer", "user");
                 case "thread/realtime/start", "thread/realtime/appendSpeech" -> obj();
                 default -> throw new AssertionError(method);
             };

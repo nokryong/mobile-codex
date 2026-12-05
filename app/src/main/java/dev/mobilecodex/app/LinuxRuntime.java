@@ -23,7 +23,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Optional, on-demand Arch Linux ARM runtime. It never downloads until install() is called. */
 public final class LinuxRuntime implements AutoCloseable {
-    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled";
+    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled", VOICE_ENABLED = "voiceEnabled";
     private static final String ROOTFS = "rootfs", READY = ".mobile-codex-ready";
     private final Context context;
     private final DevTools devTools;
@@ -105,14 +105,14 @@ public final class LinuxRuntime implements AutoCloseable {
         changed();
     }
 
-    public boolean voiceEnabled() {
-        return context.getSharedPreferences(PREFS, 0).getBoolean("voiceEnabled", false);
+    public synchronized boolean voiceEnabled() {
+        return installed() && context.getSharedPreferences(PREFS, 0).getBoolean(VOICE_ENABLED, false);
     }
 
     public synchronized void setVoiceEnabled(boolean value) {
         if (value && (!enabled || !installed()))
             throw new IllegalStateException(t("먼저 Linux 환경을 켜 주세요."));
-        context.getSharedPreferences(PREFS, 0).edit().putBoolean("voiceEnabled", value).apply();
+        context.getSharedPreferences(PREFS, 0).edit().putBoolean(VOICE_ENABLED, value).apply();
         changed();
     }
 
@@ -122,7 +122,7 @@ public final class LinuxRuntime implements AutoCloseable {
         try {
             deleteTree(rootfs.toPath()); cleanupStaging();
             enabled = false; state = "not_installed"; error = ""; downloaded = total = 0;
-            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).apply();
+            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).remove(VOICE_ENABLED).apply();
             persistWrapperState();
         } catch (IOException e) { state = "error"; error = safeError(e); }
         changed();
