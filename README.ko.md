@@ -209,7 +209,7 @@ Claude·Antigravity는 앱 내부 Linux 환경을 활성화한 뒤 **설정 → 
 
 **설정 → 도구 → Linux 환경**에서 Arch Linux ARM을 설치하고 **Linux 환경 사용**을 켭니다. 약 152 MB의 루트 파일 시스템을 별도로 내려받으며 APK에는 포함하지 않습니다. 설치 전에 저장 공간을 확인하고 다운로드 무결성을 검증합니다. 설치 도중 취소하거나 실패 후 다시 시도할 수 있습니다.
 
-활성화하면 기존 ChatGPT 계정으로 공식 OpenAI Linux ARM64 Codex CLI를 텍스트 대화에 사용할 수 있습니다. 앱은 CLI 다운로드의 SHA-512 무결성과 app-server 초기화를 검증하고, 작업이 없을 때 엔진을 전환합니다. 모델 목록을 새로고침하면 현재 선택된 엔진에서 조회합니다. Live 음성은 번들 Android 엔진을 사용하며, Linux를 끄거나 Linux app-server 초기화 전에 실행이 실패하면 텍스트 대화도 번들 엔진으로 실행합니다.
+활성화하면 기존 ChatGPT 계정으로 공식 OpenAI Linux ARM64 Codex CLI를 텍스트 대화에 사용할 수 있습니다. 앱은 CLI 다운로드의 SHA-512 무결성과 app-server 초기화를 검증하고, 작업이 없을 때 엔진을 전환합니다. 모델 목록을 새로고침하면 현재 선택된 엔진에서 조회합니다. Live 음성은 기본적으로 번들 Android 엔진을 사용합니다. Linux 환경을 켠 뒤 **Live에 Linux Codex 사용**을 선택하면 Live에서도 공식 Linux 모델 목록을 사용할 수 있습니다. 선택한 Linux 엔진을 시작할 수 없으면 음성 대화에 오류가 표시됩니다. Linux를 사용할 수 없는 경우 텍스트 대화는 계속 번들 엔진을 사용할 수 있습니다.
 
 앱 터미널에서 Linux 명령을 실행할 수 있습니다. Codex는 기존 셸 도구와 승인 절차를 통해 `mc-linux -- /bin/bash -lc '명령'`을 사용할 수 있습니다. 현재 프로젝트는 Linux의 `/workspace`에 연결하고, 설치한 패키지와 Linux 홈은 앱 내부에 보관합니다. Linux 환경을 삭제해도 연결된 프로젝트 폴더는 유지됩니다. [Linux 환경 설치와 사용](docs/linux-runtime.md#설치와-사용).
 
@@ -301,7 +301,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Android 실행 엔진은 [DioNanos/codex-termux](https://github.com/DioNanos/codex-termux/tree/v0.162.1-termux.1)의 `@mmmbuto/codex-cli-termux@0.162.1-termux.1`에 [Live 음성 패치](tools/runtime-patches/README.md)를 적용한 버전입니다. UI와 엔진은 [Codex app-server](https://github.com/openai/codex/tree/main/codex-rs/app-server)의 JSON-RPC 프로토콜로 연결합니다. Termux 앱을 설치하는 방식이 아니라 Android 네이티브 실행 파일을 APK에 포함해 직접 실행합니다.
 
-앱 내부 Linux를 켜면 일반 대화용 Codex는 OpenAI의 공식 Linux ARM64 CLI를 자동으로 확인합니다. 다운로드 무결성과 app-server 연결을 검증한 뒤 유휴 상태에서 새 버전을 적용합니다. 기존 GPT 계정을 그대로 사용하며, Linux를 끄거나 Live 음성을 사용할 때는 APK에 포함된 엔진을 사용합니다.
+앱 내부 Linux를 켜면 일반 대화용 Codex는 OpenAI의 공식 Linux ARM64 CLI를 자동으로 확인합니다. 다운로드 무결성과 app-server 연결을 검증한 뒤 유휴 상태에서 새 버전을 적용합니다. 기존 GPT 계정을 그대로 사용합니다. Live 음성은 설정에서 Linux Codex를 선택할 수 있으며, 기본값은 APK에 포함된 엔진입니다.
 
 엔진·개발 도구의 버전과 체크섬은 [`runtime-lock.json`](tools/runtime-lock.json)과 [`devtools-lock.json`](tools/devtools-lock.json)에 고정합니다. Android 패키징에 필요한 실행 파일 이름과 라이브러리 참조를 조정하며, 준비 스크립트와 변경 사항을 저장소에 포함합니다. 원본 LICENSE·NOTICE는 APK에, 개발 도구의 대응 소스는 빌드 산출물에 포함합니다. 재배포 시에도 해당 고지와 소스를 함께 제공하세요.
 
