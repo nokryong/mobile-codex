@@ -49,10 +49,11 @@ public class LiveSessionTest {
     }
     JSONObject args(String key){return obj("key",key,"sdp","v=0\r\n","voice","cove","language","ko","model","selected-model","effort","high");}
     JSONObject params(String method){return calls.stream().filter(c->method.equals(c.optString("method"))).reduce((a,b)->b).orElseThrow().optJSONObject("params");}
-    void notice(String method,JSONObject p)throws Exception {
+    Future<?> enqueueNotice(String method,JSONObject p)throws Exception {
         Method m=Engine.class.getDeclaredMethod("onNotification",String.class,JSONObject.class);m.setAccessible(true);
-        engine.io.submit(()->{m.invoke(engine,method,p);return null;}).get(5,TimeUnit.SECONDS);
+        return engine.io.submit(()->{m.invoke(engine,method,p);return null;});
     }
+    void notice(String method,JSONObject p)throws Exception { enqueueNotice(method,p).get(5,TimeUnit.SECONDS); }
     void fails(String action,JSONObject p)throws Exception {try{call(action,p);fail("must reject");}catch(ExecutionException expected){assertNotNull(expected.getCause());}}
     @Test public void voicePreservesTaskModelEffortAndPermissionPolicy()throws Exception {
         call("live.start",args("one"));
@@ -184,6 +185,129 @@ public class LiveSessionTest {
         call("live.stop",obj("key","one"));assertEquals(count,calls.size());
         assertEquals("two",call("state",obj()).getJSONObject("live").getString("key"));
         assertFalse(calls.stream().anyMatch(c->c.optString("method").equals("turn/interrupt")));
+    }
+    private static final String LIST_SHELLS = "thread/backgroundTerminals/list";
+    private static final String STOP_SHELL = "thread/backgroundTerminals/terminate";
+    private static JSONObject shell(String thread, String turn, String item, String process, String source) {
+        return obj("threadId", thread, "turnId", turn, "item",
+            obj("id", item, "type", "commandExecution", "source", source, "processId", process));
+    }
+    private static JSONObject terminal(String item, String process) {
+        return obj("itemId", item, "processId", process);
+    }
+    private long stopRequests() {
+        return calls.stream().filter(call -> STOP_SHELL.equals(call.optString("method"))).count();
+    }
+    private void beginLinuxShellTest(Engine.TestTransport stopTransport) throws Exception {
+        field("processRelease", new File("official-linux"));
+        field("approvalMode", "auto-review");
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
+                    "sandbox", obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+                        "excludeTmpdirEnvVar", false, "excludeSlashTmp", false),
+                    "approvalPolicy", "on-request", "approvalsReviewer", "auto_review");
+                case "thread/realtime/start", "thread/realtime/stop", "thread/realtime/appendSpeech" -> obj();
+                default -> stopTransport.call(method, params);
+            };
+        });
+        call("live.start", args("linux"));
+        notice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "work")));
+    }
+    @Test public void linuxLiveStopMatchesOnlyAnExactCurrentStartupItemAndProcess() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> obj("data", array(terminal("old", "201"), terminal("current", "202"),
+                terminal("user", "203"), terminal("poll", "204"), terminal("other-thread", "205")));
+            case STOP_SHELL -> obj("terminated", true);
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "old-turn", "old", "201", "unifiedExecStartup"));
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        notice("item/started", shell("remote-live", "work", "user", "203", "userShell"));
+        notice("item/started", shell("remote-live", "work", "poll", "204", "unifiedExecInteraction"));
+        notice("item/started", shell("old-remote", "work", "other-thread", "205", "unifiedExecStartup"));
+        call("chat.stop", obj());
+        assertEquals("work", params("turn/interrupt").getString("turnId"));
+        assertEquals("remote-live", params(STOP_SHELL).getString("threadId"));
+        assertEquals("202", params(STOP_SHELL).getString("processId"));
+        assertEquals(1, stopRequests());
+        assertEquals("linux", call("state", obj()).getJSONObject("live").getString("key"));
+    }
+    @Test public void linuxLiveStopIncludesStartupNotificationQueuedBeforeInterruptReply() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> {
+                enqueueNotice("item/started", shell("remote-live", "work", "late", "202", "unifiedExecStartup"));
+                enqueueNotice("turn/completed", obj("threadId", "remote-live", "turn", obj("id", "work", "status", "interrupted")));
+                yield obj();
+            }
+            case LIST_SHELLS -> obj("data", array(terminal("late", "202")));
+            case STOP_SHELL -> obj("terminated", true);
+            default -> throw new AssertionError(method);
+        });
+        call("chat.stop", obj());
+        assertEquals(1, stopRequests());
+        assertEquals("202", params(STOP_SHELL).getString("processId"));
+    }
+    @Test public void linuxLiveStopRejectsAnUnmatchedProcessIdentity() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> obj("data", array(terminal("current", "replace"), terminal("different", "202")));
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        fails("chat.stop", obj());
+        assertEquals(0, stopRequests());
+    }
+    @Test public void linuxLiveStopDoesNotTerminateAfterANewerTurnStarts() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> {
+                enqueueNotice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "new")));
+                yield obj("data", array(terminal("current", "202")));
+            }
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        fails("chat.stop", obj());
+        engine.io.submit(() -> null).get(5, TimeUnit.SECONDS);
+        assertEquals(0, stopRequests());
+    }
+    @Test public void linuxLiveStopDoesNotTerminateAfterTheAudioSessionCloses() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> {
+                engine.handle("live.stop", obj("key", "linux"), (value, error) -> {});
+                yield obj("data", array(terminal("current", "202")));
+            }
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        fails("chat.stop", obj());
+        assertEquals(0, stopRequests());
+    }
+    @Test public void linuxLiveStopDoesNotListTerminalsAfterAnUncertainInterrupt() throws Exception {
+        beginLinuxShellTest((method, params) -> {
+            if (method.equals("turn/interrupt")) throw new java.io.IOException("No response");
+            throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        fails("chat.stop", obj());
+        assertFalse(calls.stream().anyMatch(call -> LIST_SHELLS.equals(call.optString("method"))));
+        assertEquals(0, stopRequests());
+    }
+    @Test public void linuxLiveStopSurfacesATerminationRefusalWithoutRetry() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> obj("data", array(terminal("current", "202")));
+            case STOP_SHELL -> obj("terminated", false);
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        fails("chat.stop", obj());
+        assertEquals(1, stopRequests());
     }
     @Test public void unsupportedVoiceIsRejectedBeforeCreatingThread()throws Exception {
         fails("live.start",args("one").put("voice","invented-voice"));
