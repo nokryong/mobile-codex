@@ -275,6 +275,26 @@ test('a saved Linux Live choice can be switched off after the rootfs becomes una
  assert.equal(calls.find(call=>call.action==='linux.voice').args.enabled,false);
  assert.equal(row.hidden,true);
 });
+test('unsupported Linux still permits clearing a saved Live opt-in', async () => {
+ const linux = {supported:false, installed:true, enabled:true, voiceEnabled:true, busy:false, state:'ready'};
+ const {w,calls,snapshot} = setup({'linux.voice':m=>({...linux,voiceEnabled:m.args.enabled})});
+ await tick();
+ w.mobileCodexEvent('state',{...snapshot,linux});
+ const row = w.document.getElementById('linux-voice-row');
+ const checkbox = w.document.getElementById('linux-voice-enabled');
+ assert.equal(w.document.getElementById('linux-remove').hidden,true);
+ assert.equal(row.hidden,false);
+ assert.equal(checkbox.checked,true);
+ assert.equal(checkbox.disabled,false);
+ checkbox.click();
+ await tick();
+ assert.equal(row.hidden,true);
+ assert.equal(checkbox.checked,false);
+ assert.equal(checkbox.disabled,true);
+ checkbox.click();
+ await tick();
+ assert.deepEqual(calls.filter(call=>call.action==='linux.voice').map(call=>call.args.enabled),[false]);
+});
 test('Linux progress and cancellation reflect native status events',async()=>{
  const {w,calls,snapshot}=setup();await tick();
  const linux={supported:true,installed:false,enabled:false,busy:true,state:'downloading',label:'Debian',downloadedBytes:25,totalBytes:100};
