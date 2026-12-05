@@ -1170,6 +1170,7 @@ public final class Engine {
         StartupDiagnostics diagnostic = new StartupDiagnostics();
         RuntimeFailure.Tail stderrTail = new RuntimeFailure.Tail();
         boolean replacing = false, spawnAttempted = false, handshakeCompleted = false;
+        boolean linuxVoiceStartup = voiceStartup && linux.voiceEnabled();
         File preferred = null;
         try {
             diagnostic.stage("runtime_prepare");
@@ -1183,11 +1184,15 @@ public final class Engine {
                 return;
             }
             linuxCodex.check();
-            boolean linuxVoiceStartup = voiceStartup && linux.voiceEnabled();
-            if ((!voiceStartup || linuxVoiceStartup) && liveRemote.isBlank())
-                preferred = linuxCodex.selected();
-            if (linuxVoiceStartup && preferred == null && liveRemote.isBlank())
-                throw new IOException(t("Linux 음성을 사용하려면 Linux 환경을 켜고 공식 Codex CLI 설치가 끝날 때까지 기다려 주세요."));
+            if (linuxVoiceStartup || (!voiceStartup && liveRemote.isBlank())) preferred = linuxCodex.selected();
+            if (linuxVoiceStartup && preferred == null) {
+                JSONObject environment = linux.status();
+                if (!environment.optBoolean("installed"))
+                    throw new IOException(t("Linux Live에 필요한 Linux 환경을 사용할 수 없습니다. 설치를 복구하거나 Live에 Linux Codex 사용을 꺼 주세요."));
+                if (!environment.optBoolean("enabled"))
+                    throw new IOException(t("Linux Live를 사용하려면 Linux 환경을 켜거나 Live에 Linux Codex 사용을 꺼 주세요."));
+                throw new IOException(t("Linux Live에 사용할 공식 Codex CLI가 없습니다. 설치를 확인하거나 Live에 Linux Codex 사용을 꺼 주세요."));
+            }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
                     && !loginInProgress && !hasRunningTurns() && group == null && liveRemote.isBlank()
@@ -1305,11 +1310,13 @@ public final class Engine {
             if (replacing) { if (foregroundRuntime) stopCodex(); else releaseWidgetRuntime(); }
             if (preferred != null && !handshakeCompleted) {
                 linuxCodex.reject(preferred);
-                if (!voiceStartup || !linux.voiceEnabled()) {
+                if (!linuxVoiceStartup) {
                     start(restoreConversation, foregroundRuntime);
                     return;
                 }
             }
+            if (linuxVoiceStartup && preferred != null)
+                detail = t("Linux Live에서 공식 Codex를 시작하지 못했습니다.") + " " + detail;
             throw new DiagnosticFailure(detail, e, diagnosticOperation, measured);
         }
     }

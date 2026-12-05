@@ -1369,7 +1369,7 @@
     card.hidden = false;
     const voice = $('linux-voice-enabled');
     $('linux-voice-title').textContent = t('Live에 Linux Codex 사용');
-    $('linux-voice-row').hidden = !supported || !info.installed || !Object.hasOwn(info, 'voiceEnabled');
+    $('linux-voice-row').hidden = !supported || (!info.installed && !info.voiceEnabled) || !Object.hasOwn(info, 'voiceEnabled');
     voice.checked = !!info?.voiceEnabled;
     voice.disabled = !supported || !!info.busy || linuxRequestPending || (!info.enabled && !voice.checked);
     const details = $('linux-environment-details'), status = $('linux-environment-status'), progress = $('linux-environment-progress'), install = $('linux-install'), cancel = $('linux-cancel'), remove = $('linux-remove'), enabled = $('linux-enabled'), enableRow = card.querySelector('.linux-enable-row');
