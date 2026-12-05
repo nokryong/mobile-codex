@@ -142,6 +142,7 @@ public final class Engine {
     private JSONArray sessions = new JSONArray();
     private JSONObject active;
     private volatile String liveRemote = "", liveLocal = "", liveKey = "";
+    private String liveTaskTurn = "", liveTaskAnswer = "";
     private Approval pendingApproval;
     private File stateFile;
     private SessionStore sessionStore;
@@ -623,11 +624,14 @@ public final class Engine {
         active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
         liveRemote = activeCodexThreadId(); liveLocal = threadId; liveKey = key;
         String instructions = "You are the voice interface for this Codex conversation. Delegate requested file and coding work to Codex. Existing permissions and approvals apply. Do not treat ordinary speech interruption as cancelling work.";
+        boolean clientReadsResults = processRelease != null;
+        if (clientReadsResults) instructions += " For any request requiring a tool or device information, delegate it to Codex. Do not guess results or announce success, refusal, or failure yourself. Wait for the client to supply the completed task result for you to read aloud. Read that result faithfully, including exact values.";
         if (language.equals("ko")) instructions += " Speak Korean unless the user requests another language.";
         else if (language.equals("en")) instructions += " Speak English unless the user requests another language.";
         JSONObject request = obj("threadId", liveRemote, "version", "v3", "outputModality", "audio", "voice", voice,
-            "transport", obj("type", "webrtc", "sdp", sdp), "clientManagedHandoffs", false,
+            "transport", obj("type", "webrtc", "sdp", sdp), "clientManagedHandoffs", clientReadsResults,
             "includeStartupContext", true, "prompt", instructions, "realtimeSessionId", key);
+        if (clientReadsResults) request.put("realtimeStartInstructions", "Your completed answer will be read aloud. For tool or device requests, base it on the actual completed tool result. If a check failed, state what failed without guessing the result. Keep the answer concise and preserve exact values.");
         try { call("thread/realtime/start", request); publish(); return obj("key", key, "threadId", threadId); }
         catch (Exception error) { stopLive(); throw error; }
     }
@@ -670,7 +674,19 @@ public final class Engine {
         if (liveKey.isBlank()) return;
         String key = liveKey;
         liveRemote = ""; liveLocal = ""; liveKey = "";
+        liveTaskTurn = ""; liveTaskAnswer = "";
         event("live.event", obj("key", key, "method", "thread/realtime/closed", "params", obj("reason", reason)));
+    }
+    private void speakLinuxLiveResult(String remote, String turn, String status, JSONObject failure) {
+        if (turn.isBlank() || !turn.equals(liveTaskTurn) || !remote.equals(liveRemote)) return;
+        String result = switch (status) {
+            case "completed" -> liveTaskAnswer.isBlank() ? t("Codex 작업이 끝났지만 읽을 답변이 없습니다.") : liveTaskAnswer;
+            case "interrupted" -> t("Codex 작업이 중단되었습니다.");
+            default -> failure == null ? t("Codex 작업이 실패했습니다.") : failure.optString("message", t("Codex 작업이 실패했습니다."));
+        };
+        liveTaskTurn = ""; liveTaskAnswer = "";
+        try { call("thread/realtime/appendSpeech", obj("threadId", remote, "text", result), 5); }
+        catch (Exception e) { error("live.result", obj("threadId", liveLocal, "message", unwrap(e).getMessage()), e); }
     }
     private void stopLive() {
         String remote = liveRemote;
@@ -2675,7 +2691,11 @@ public final class Engine {
                     active = target;
                     if (item != null) imageHandled = withWorkspace(target.optString("workspaceKey"), () -> recordImages(item, completed, p.optString("turnId", turnId)));
                     if (!imageHandled && completed && item != null && "agentMessage".equals(item.optString("type"))) {
-                        message(item.getString("id")).put("text", item.optString("text"));
+                        String text = item.optString("text");
+                        message(item.getString("id")).put("text", text);
+                        String phase = item.optString("phase", "");
+                        if (!liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId")) && liveRemote.equals(remoteEventThreadId)
+                                && !text.isBlank() && (phase.isBlank() || "final_answer".equals(phase))) liveTaskAnswer = text;
                         messageHandled = true;
                     }
                 } finally { active = previous; }
@@ -2686,6 +2706,9 @@ public final class Engine {
             } else if (method.equals("turn/started")) {
                 JSONObject turn = p.optJSONObject("turn"); String started = turn == null ? "" : turn.optString("id");
                 if (!eventThreadId.isBlank() && !started.isBlank()) {
+                    if (processRelease != null && !liveRemote.isBlank() && liveRemote.equals(remoteEventThreadId)) {
+                        liveTaskTurn = started; liveTaskAnswer = "";
+                    }
                     runningTurns.put(eventThreadId, started);
                     GroupRun currentGroup=group;
                     startCodexInvocation(eventThreadId,started,currentGroup!=null&&currentGroup.local.equals(eventThreadId)?currentGroup.codexCallers:new JSONArray().put("user"));
@@ -2734,6 +2757,7 @@ public final class Engine {
                     } finally { active = previous; }
                 }
                 persist(); publish();
+                speakLinuxLiveResult(remoteEventThreadId, completedId, failed ? "failed" : completionStatus, error);
                 GroupRun run = group;
                 if (run != null && target != null && run.local.equals(eventThreadId) && run.codexRunning) {
                     boolean confirmed=!completedId.isBlank()&&completedId.equals(runningId);

@@ -103,6 +103,32 @@ public class LiveSessionTest {
         fails("live.start", args("one"));
         assertFalse(calls.stream().anyMatch(c -> c.optString("method").equals("thread/realtime/start")));
     }
+    @Test public void linuxLiveSpeaksOnlyTheCompletedTurnAnswer() throws Exception {
+        field("processRelease", new File("official-linux"));
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
+                    "sandbox", obj("type", "workspaceWrite"), "approvalPolicy", "on-request");
+                case "thread/realtime/start", "thread/realtime/appendSpeech" -> obj();
+                default -> throw new AssertionError(method);
+            };
+        });
+        call("live.start", args("one"));
+        assertTrue(params("thread/realtime/start").getBoolean("clientManagedHandoffs"));
+        notice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "work")));
+        notice("item/completed", obj("threadId", "remote-live", "turnId", "work", "item",
+            obj("id", "guess", "type", "agentMessage", "phase", "commentary", "text", "Checking now")));
+        notice("item/completed", obj("threadId", "remote-live", "turnId", "work", "item",
+            obj("id", "result", "type", "agentMessage", "phase", "final_answer", "text", "Five minutes")));
+        assertFalse(calls.stream().anyMatch(c -> c.optString("method").equals("thread/realtime/appendSpeech")));
+        JSONObject completion = obj("threadId", "remote-live", "turn", obj("id", "work", "status", "completed"));
+        notice("turn/completed", completion);
+        notice("turn/completed", completion);
+        assertEquals("Five minutes", params("thread/realtime/appendSpeech").getString("text"));
+        assertEquals(1, calls.stream().filter(c -> c.optString("method").equals("thread/realtime/appendSpeech")).count());
+    }
     @Test public void stoppingVoiceDoesNotInterruptTaskAndStaleStopsCannotEndReplacement()throws Exception {
         call("live.start",args("one"));call("live.stop",obj("key","one"));
         call("live.start",args("two"));int count=calls.size();
