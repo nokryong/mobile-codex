@@ -1155,11 +1155,14 @@ public final class Engine {
             linux.configureEnvironment(builder.environment());
             builder.environment().put("CODEX_SELF_EXE", binary.getAbsolutePath());
             if (preferred != null) {
+                File cwd = builder.directory();
                 mountedProjects = documents.codexDirectories();
+                // The Linux launcher also binds the exact working-directory path.
+                mountedProjects.add(cwd);
                 Set<File> mounts = new LinkedHashSet<>(mountedProjects);
                 mounts.add(new File(context.getFilesDir(), "images"));
                 mounts.add(new File(context.getFilesDir(), "attachments"));
-                builder = linuxCodex.server(preferred, processHome, projectDirectory(),
+                builder = linuxCodex.server(preferred, processHome, cwd,
                     builder.command().subList(1, builder.command().size()), mounts.toArray(new File[0]));
             }
             processRelease = preferred;
