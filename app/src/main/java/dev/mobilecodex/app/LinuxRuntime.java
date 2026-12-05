@@ -62,7 +62,7 @@ public final class LinuxRuntime implements AutoCloseable {
         long archive = manifest == null ? 0 : manifest.optLong("compressedBytes");
         long required = manifest == null ? 0 : archive + manifest.optLong("maximumUncompressedBytes") + manifest.optLong("installationMarginBytes");
         return obj("supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
-            "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
+            "voiceEnabled", voiceEnabled(), "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
             "downloadedBytes", downloaded, "totalBytes", total == 0 ? archive : total,
             "downloadBytes", archive, "requiredFreeBytes", required, "availableBytes", available,
             "label", manifest == null ? "Linux" : manifest.optString("distribution", "Linux"), "error", error);
@@ -102,6 +102,17 @@ public final class LinuxRuntime implements AutoCloseable {
         catch (IOException e) { enabled = previous; throw new IllegalStateException(safeError(e), e); }
         context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, value).apply();
         if (installed()) state = "ready";
+        changed();
+    }
+
+    public boolean voiceEnabled() {
+        return context.getSharedPreferences(PREFS, 0).getBoolean("voiceEnabled", false);
+    }
+
+    public synchronized void setVoiceEnabled(boolean value) {
+        if (value && (!enabled || !installed()))
+            throw new IllegalStateException(t("먼저 Linux 환경을 켜 주세요."));
+        context.getSharedPreferences(PREFS, 0).edit().putBoolean("voiceEnabled", value).apply();
         changed();
     }
 

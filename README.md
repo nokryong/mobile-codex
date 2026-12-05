@@ -211,7 +211,7 @@ Open **Plugins · Skills · MCP** in the sidebar.
 
 Open **Settings → Tools → Linux environment** to download and install Arch Linux ARM on demand, then turn on **Use Linux environment**. The root filesystem is a separate download of about 152 MB; it is not included in the APK. The installer checks free space and download integrity, and offers cancellation and retry.
 
-When enabled, text chat can use the official OpenAI Linux ARM64 Codex CLI with your existing ChatGPT account. The app checks CLI downloads against their SHA-512 integrity metadata, verifies that the app-server initializes, and switches runtimes when idle. Refreshing the model list queries the selected runtime. Live voice uses the bundled Android engine, which also handles text chat when Linux is disabled or the Linux app-server fails before initialization.
+When enabled, text chat can use the official OpenAI Linux ARM64 Codex CLI with your existing ChatGPT account. The app checks CLI downloads against their SHA-512 integrity metadata, verifies that the app-server initializes, and switches runtimes when idle. Refreshing the model list queries the selected runtime. Live voice uses the bundled Android engine by default. To use the official Linux model catalogue in Live, turn on **Use Linux Codex for Live** after enabling the Linux environment. If the selected Linux engine cannot start, the voice session shows the error. The bundled engine can still handle text chat when Linux is unavailable.
 
 The app terminal runs Linux commands. Codex can use `mc-linux -- /bin/bash -lc 'command'` through its normal shell tool and approval flow. The current project is mounted at `/workspace`. Linux packages and the guest home remain in app-private storage. Removing Linux deletes that environment while preserving connected project folders. See [Linux setup](docs/linux-runtime.md#설치와-사용).
 
@@ -299,7 +299,7 @@ Additional technical documents are currently mostly in Korean.
 
 The runtime uses [`@mmmbuto/codex-cli-termux@0.162.1-termux.1`](https://github.com/DioNanos/codex-termux/tree/v0.162.1-termux.1) with the [Live voice patch](tools/runtime-patches/README.md). The UI connects through the [Codex app-server JSON-RPC protocol](https://github.com/openai/codex/tree/main/codex-rs/app-server). Android native executables are bundled directly in the APK; the Termux app is not installed.
 
-With the optional Linux environment enabled, text chat checks for the official OpenAI Linux ARM64 CLI. The app verifies the package and tests the app-server before switching at an idle boundary. Both runtimes use the existing GPT account. Live voice and installations with Linux disabled use the bundled runtime.
+With the optional Linux environment enabled, text chat checks for the official OpenAI Linux ARM64 CLI. The app verifies the package and tests the app-server before switching at an idle boundary. Both runtimes use the existing GPT account. Live voice uses the bundled runtime by default and can opt in to the official Linux runtime. Text chat uses the bundled runtime when Linux is disabled.
 
 Versions and checksums are pinned in [`runtime-lock.json`](tools/runtime-lock.json) and [`devtools-lock.json`](tools/devtools-lock.json). Preparation scripts include Android packaging changes to executable names and library references. Original LICENSE/NOTICE files are retained in the APK; corresponding developer-tool sources accompany releases. Preserve these notices and sources when redistributing.
 

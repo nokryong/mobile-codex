@@ -758,6 +758,13 @@ public final class Engine {
                         // Re-read developer instructions on the next turn, including restored chats.
                         serverThreadId = ""; publish(); reply.complete(linux.status(), null);
                     }
+                    case "linux.voice" -> {
+                        ensureRuntimeSettingsIdle();
+                        if (loginInProgress) throw new IOException(t("로그인을 마친 뒤 다시 시도해 주세요."));
+                        linux.setVoiceEnabled(args.getBoolean("enabled"));
+                        linuxCodex.check();
+                        publish(); reply.complete(linux.status(), null);
+                    }
                     case "linux.remove" -> {
                         ensureRuntimeSettingsIdle();
                         if (loginInProgress) throw new IOException(t("로그인을 마친 뒤 다시 시도해 주세요."));
@@ -1096,7 +1103,11 @@ public final class Engine {
                 return;
             }
             linuxCodex.check();
-            if (!voiceStartup && liveRemote.isBlank()) preferred = linuxCodex.selected();
+            boolean linuxVoiceStartup = voiceStartup && linux.voiceEnabled();
+            if ((!voiceStartup || linuxVoiceStartup) && liveRemote.isBlank())
+                preferred = linuxCodex.selected();
+            if (linuxVoiceStartup && preferred == null && liveRemote.isBlank())
+                throw new IOException(t("Linux 음성을 사용하려면 Linux 환경을 켜고 공식 Codex CLI 설치가 끝날 때까지 기다려 주세요."));
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
                     && !loginInProgress && !hasRunningTurns() && group == null && liveRemote.isBlank()
@@ -1104,6 +1115,8 @@ public final class Engine {
                 stopCodex();
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
+                if (linuxVoiceStartup && processRelease == null)
+                    throw new DiagnosticFailure.EngineBusy(t("현재 Codex 작업을 마친 뒤 Linux 음성을 시작해 주세요."));
                 if (restoreConversation) retryPendingDeletions();
                 publish();
                 return;
@@ -1209,8 +1222,10 @@ public final class Engine {
             if (replacing) { if (foregroundRuntime) stopCodex(); else releaseWidgetRuntime(); }
             if (preferred != null && !handshakeCompleted) {
                 linuxCodex.reject(preferred);
-                start(restoreConversation, foregroundRuntime);
-                return;
+                if (!voiceStartup || !linux.voiceEnabled()) {
+                    start(restoreConversation, foregroundRuntime);
+                    return;
+                }
             }
             throw new DiagnosticFailure(detail, e, diagnosticOperation, measured);
         }
