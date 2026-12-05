@@ -143,6 +143,10 @@ public final class Engine {
     private JSONObject active;
     private volatile String liveRemote = "", liveLocal = "", liveKey = "";
     private String liveTaskTurn = "", liveTaskAnswer = "";
+    private final Map<String, String> liveTaskCommands = new LinkedHashMap<>();
+    private LiveShellStop pendingLiveShellStop;
+    private record LiveShellStop(RpcClient connection, String key, String remote, String turn,
+                                 Map<String, String> commands, Reply reply) {}
     private Approval pendingApproval;
     private File stateFile;
     private SessionStore sessionStore;
@@ -700,6 +704,7 @@ public final class Engine {
         String key = liveKey;
         liveRemote = ""; liveLocal = ""; liveKey = "";
         liveTaskTurn = ""; liveTaskAnswer = "";
+        liveTaskCommands.clear();
         event("live.event", obj("key", key, "method", "thread/realtime/closed", "params", obj("reason", reason)));
     }
     private void speakLinuxLiveResult(String remote, String turn, String status, JSONObject failure) {
@@ -1050,10 +1055,11 @@ public final class Engine {
                         consultGrants.remove(threadId);
                         armedChatQueues.remove(threadId);
                         GroupRun run = group;
+                        boolean deferred = false;
                         if (run != null && run.local.equals(threadId)) cancelGroup(run);
-                        else if (!turnId.isEmpty()) call("turn/interrupt", obj("threadId", activeCodexThreadId(), "turnId", turnId));
+                        else if (!turnId.isEmpty()) deferred = stopActiveCodexTurn(reply);
                         if (pendingApproval != null) pendingApproval.decision.complete(false);
-                        reply.complete(obj("ok", true), null);
+                        if (!deferred) reply.complete(obj("ok", true), null);
                     }
                     default -> throw new IOException(t("지원하지 않는 요청입니다: ") + action);
                 }
@@ -2706,6 +2712,7 @@ public final class Engine {
             } else if ((method.equals("item/completed") || method.equals("item/started")) && target != null) {
                 JSONObject item = p.optJSONObject("item");
                 boolean completed = method.equals("item/completed");
+                trackLiveShell(remoteEventThreadId, p.optString("turnId"), item, completed);
                 GroupRun quotaRun=group;
                 if(quotaRun!=null&&quotaRun.codexRunning&&quotaRun.local.equals(eventThreadId)&&item!=null
                         &&!Set.of("agentMessage","reasoning","plan","userMessage").contains(item.optString("type")))
@@ -2731,8 +2738,12 @@ public final class Engine {
             } else if (method.equals("turn/started")) {
                 JSONObject turn = p.optJSONObject("turn"); String started = turn == null ? "" : turn.optString("id");
                 if (!eventThreadId.isBlank() && !started.isBlank()) {
+                    LiveShellStop pending = pendingLiveShellStop;
+                    if (pending != null && pending.remote().equals(remoteEventThreadId) && !pending.turn().equals(started))
+                        finishLiveShellStop(pending, false);
                     if (processRelease != null && !liveRemote.isBlank() && liveRemote.equals(remoteEventThreadId)) {
                         liveTaskTurn = started; liveTaskAnswer = "";
+                        liveTaskCommands.clear();
                     }
                     runningTurns.put(eventThreadId, started);
                     GroupRun currentGroup=group;
@@ -2980,6 +2991,112 @@ public final class Engine {
         // Closing approval first allows a pending action to resolve without changes.
         Approval approval = pendingApproval; if (approval != null) approval.decision.complete(false);
         io.execute(() -> { autoRestorePaused = true; stopNow(); });
+    }
+    private void trackLiveShell(String remote, String turn, JSONObject item, boolean completed) {
+        if (remote.isBlank() || turn.isBlank() || item == null || !"commandExecution".equals(item.optString("type"))
+                || !"unifiedExecStartup".equals(item.optString("source"))) return;
+        if (!(item.opt("id") instanceof String itemId) || itemId.isBlank()) return;
+        String processId = item.opt("processId") instanceof String id ? id : "";
+        if (liveRemote.equals(remote) && liveTaskTurn.equals(turn))
+            updateLiveCommand(liveTaskCommands, itemId, processId, item, completed);
+        LiveShellStop pending = pendingLiveShellStop;
+        if (pending != null && pending.remote().equals(remote) && pending.turn().equals(turn))
+            updateLiveCommand(pending.commands(), itemId, processId, item, completed);
+    }
+
+    private static void updateLiveCommand(Map<String, String> commands, String itemId, String processId,
+                                          JSONObject item, boolean completed) {
+        if (completed) {
+            if (commands.containsKey(itemId) && Objects.equals(commands.get(itemId), processId)
+                    && item.opt("exitCode") instanceof Number)
+                commands.remove(itemId);
+        } else {
+            // An ambiguous or missing process identity is never a termination target.
+            commands.merge(itemId, processId, (first, next) -> first.equals(next) ? first : "");
+        }
+    }
+
+    private boolean stopActiveCodexTurn(Reply reply) throws Exception {
+        String remote = activeCodexThreadId(), turn = turnId;
+        JSONObject request = obj("threadId", remote, "turnId", turn);
+        if (processRelease == null || liveKey.isBlank() || !remote.equals(liveRemote) || !turn.equals(liveTaskTurn)) {
+            call("turn/interrupt", request);
+            return false;
+        }
+        if (pendingLiveShellStop != null) throw liveShellStopUncertain();
+        LiveShellStop stop = new LiveShellStop(rpc, liveKey, remote, turn, new LinkedHashMap<>(liveTaskCommands), reply);
+        pendingLiveShellStop = stop;
+        try {
+            call("turn/interrupt", request);
+        } catch (Exception failure) {
+            pendingLiveShellStop = null;
+            throw failure;
+        }
+        // Drain notifications the transport queued before acknowledging the interrupt.
+        io.execute(() -> listLiveShells(stop));
+        return true;
+    }
+
+    private boolean liveShellStopCurrent(LiveShellStop stop) {
+        return stop.connection() == rpc && stop.key().equals(liveKey) && stop.remote().equals(liveRemote);
+    }
+
+    private void listLiveShells(LiveShellStop stop) {
+        if (pendingLiveShellStop != stop) return;
+        if (!liveShellStopCurrent(stop)) {
+            finishLiveShellStop(stop, false);
+            return;
+        }
+        if (stop.commands().isEmpty()) {
+            finishLiveShellStop(stop, true);
+            return;
+        }
+        try {
+            JSONArray terminals = call("thread/backgroundTerminals/list", obj("threadId", stop.remote()), 5).getJSONArray("data");
+            // A newer turn or replacement connection may have been queued while list was in flight.
+            io.execute(() -> terminateNextLiveShell(stop, terminals, 0, new HashSet<>()));
+        } catch (Exception failure) {
+            finishLiveShellStop(stop, false);
+        }
+    }
+
+    private void terminateNextLiveShell(LiveShellStop stop, JSONArray terminals, int start,
+                                        Set<String> attemptedProcesses) {
+        if (pendingLiveShellStop != stop) return;
+        if (!liveShellStopCurrent(stop)) {
+            finishLiveShellStop(stop, false);
+            return;
+        }
+        for (int i = start; i < terminals.length(); i++) {
+            JSONObject terminal = terminals.optJSONObject(i);
+            if (terminal == null) continue;
+            if (!(terminal.opt("itemId") instanceof String itemId)
+                    || !(terminal.opt("processId") instanceof String processId)) continue;
+            if (processId.isBlank() || !processId.equals(stop.commands().get(itemId))
+                    || !attemptedProcesses.add(processId)) continue;
+            try {
+                // The API cannot compare the item ID again after list or attest to OS exit.
+                JSONObject result = call("thread/backgroundTerminals/terminate", obj("threadId", stop.remote(), "processId", processId), 5);
+                if (result.optBoolean("terminated")) stop.commands().remove(itemId);
+            } catch (Exception failure) {
+                // Leave the command unresolved. A timed-out request must not be replayed.
+            }
+            int next = i + 1;
+            // Process queued Live or turn changes before another request or the final reply.
+            io.execute(() -> terminateNextLiveShell(stop, terminals, next, attemptedProcesses));
+            return;
+        }
+        finishLiveShellStop(stop, stop.commands().isEmpty());
+    }
+
+    private void finishLiveShellStop(LiveShellStop stop, boolean requested) {
+        pendingLiveShellStop = null;
+        if (requested) stop.reply().complete(obj("ok", true), null);
+        else stop.reply().complete(null, liveShellStopUncertain());
+    }
+
+    private IOException liveShellStopUncertain() {
+        return new IOException(t("일부 셸 명령이 중지되었는지 확인하지 못했습니다."));
     }
     /** Stops Codex and the invited-agent runner, including CLI installs and sign-ins. */
     private void stopNow() {
