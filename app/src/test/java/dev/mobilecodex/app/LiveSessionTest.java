@@ -71,7 +71,7 @@ public class LiveSessionTest {
         java.nio.file.Files.createDirectories(marker.getParent());
         try (var manifest = context.getAssets().open("linux/manifest.json")) {
             String id = new JSONObject(new String(manifest.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).getString("id");
-            java.nio.file.Files.writeString(marker, id);
+            java.nio.file.Files.write(marker, id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         call("linux.enable", obj("enabled", true));
         assertTrue(call("linux.voice", obj("enabled", true)).getBoolean("voiceEnabled"));
@@ -114,11 +114,13 @@ public class LiveSessionTest {
             "excludeTmpdirEnvVar", false, "excludeSlashTmp", false);
         boolean[] updated = {false};
         String[] reviewer = {"user"};
+        JSONArray[] runtimeRoots = {array()};
         engine.setTestTransport((method, params) -> {
             calls.add(obj("method", method, "params", params));
             return switch (method) {
                 case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
                 case "thread/resume" -> obj("model", "selected-model", "approvalPolicy", "on-request", "approvalsReviewer", reviewer[0],
+                    "runtimeWorkspaceRoots", runtimeRoots[0],
                     "sandbox", updated[0] ? expected : obj("type", "workspaceWrite", "networkAccess", true,
                         "writableRoots", array("/unintended"), "excludeTmpdirEnvVar", true, "excludeSlashTmp", true));
                 case "thread/settings/update" -> { updated[0] = true; yield obj(); }
@@ -130,6 +132,9 @@ public class LiveSessionTest {
         assertEquals("auto_review", params("thread/settings/update").getString("approvalsReviewer"));
         assertEquals(expected.toString(), params("thread/settings/update").getJSONObject("sandboxPolicy").toString());
         reviewer[0] = "guardian_subagent";
+        runtimeRoots[0] = array("/unintended");
+        fails("live.start", args("wrong-root"));
+        runtimeRoots[0] = array();
         call("live.start", args("matching-reviewer"));
         assertEquals("matching-reviewer", params("thread/realtime/start").getString("realtimeSessionId"));
     }
@@ -154,7 +159,7 @@ public class LiveSessionTest {
                 case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
                 case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
                     "sandbox", obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
-                        "excludeTmpdirEnvVar", false, "excludeSlashTmp", false), "approvalPolicy", "on-request", "approvalsReviewer", "user");
+                        "excludeTmpdirEnvVar", false, "excludeSlashTmp", false), "approvalPolicy", "on-request", "approvalsReviewer", "auto_review");
                 case "thread/realtime/start", "thread/realtime/appendSpeech" -> obj();
                 default -> throw new AssertionError(method);
             };

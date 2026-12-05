@@ -648,12 +648,12 @@ public final class Engine {
         };
     }
     private JSONObject linuxLiveSandboxPolicy() {
-        String type = linuxLiveSandboxType();
-        JSONObject policy = obj("type", type);
-        if (!type.equals("dangerFullAccess")) policy.put("networkAccess", false);
-        if (type.equals("workspaceWrite")) policy.put("writableRoots", new JSONArray())
-            .put("excludeTmpdirEnvVar", false).put("excludeSlashTmp", false);
-        return policy;
+        return switch (linuxLiveSandboxType()) {
+            case "dangerFullAccess" -> obj("type", "dangerFullAccess");
+            case "readOnly" -> obj("type", "readOnly", "networkAccess", false);
+            default -> obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+                "excludeTmpdirEnvVar", false, "excludeSlashTmp", false);
+        };
     }
     private boolean matchesLinuxLiveSandbox(JSONObject policy) {
         if (policy == null || !linuxLiveSandboxType().equals(policy.optString("type"))) return false;
@@ -682,8 +682,18 @@ public final class Engine {
         String reviewer = effective.optString("approvalsReviewer");
         if ("guardian_subagent".equals(reviewer)) reviewer = "auto_review";
         if (!matchesLinuxLiveSandbox(effective.optJSONObject("sandbox"))
-                || !approvalPolicy().equals(effective.optString("approvalPolicy")) || !approvalsReviewer().equals(reviewer))
-            throw new IOException(t("Linux 음성에 선택한 권한을 적용하지 못했습니다."));
+                || !approvalPolicy().equals(effective.optString("approvalPolicy")) || !approvalsReviewer().equals(reviewer)
+                || !matchesLinuxLiveWorkspaceRoots(effective.optJSONArray("runtimeWorkspaceRoots")))
+            throw new IOException(t("Linux 음성에 선택한 권한을 적용하지 못했습니다. 설정을 확인한 뒤 새 음성 대화를 시작해 주세요."));
+    }
+    private boolean matchesLinuxLiveWorkspaceRoots(JSONArray roots) throws IOException {
+        if (!"workspace-write".equals(permissionMode) || roots == null) return true;
+        File workspace = projectDirectory().getCanonicalFile();
+        for (int i = 0; i < roots.length(); i++) {
+            String root = roots.optString(i);
+            if (root.isBlank() || !new File(root).isAbsolute() || !workspace.equals(new File(root).getCanonicalFile())) return false;
+        }
+        return true;
     }
     private void clearLive(String reason) {
         if (liveKey.isBlank()) return;
