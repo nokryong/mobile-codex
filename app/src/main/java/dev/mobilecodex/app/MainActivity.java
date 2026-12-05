@@ -648,7 +648,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         }
                     }); return;
                 }
-                if (Set.of("live.start", "live.stop", "live.status", "live.mute", "live.listen").contains(action)) {
+                if (Set.of("live.start", "live.stop", "live.status", "live.mute", "live.listen", "live.text").contains(action)) {
                     runOnUiThread(() -> {
                         try {
                             LiveAudioService service = LiveAudioService.active();
@@ -664,6 +664,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
                                 service.listen(key); respond(id, service.snapshot(), null);
                             } else if (action.equals("live.mute")) {
                                 service.mute(key, parameters.optBoolean("muted")); respond(id, service.snapshot(), null);
+                            } else if (action.equals("live.text")) {
+                                service.submitText(parameters, (result, error) -> respond(id, result, error));
                             } else service.connect(parameters, (result, error) -> respond(id, result, error));
                         } catch (Exception error) { respond(id, null, error); }
                     }); return;

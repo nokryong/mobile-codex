@@ -145,6 +145,7 @@ public final class Engine {
     private String liveTaskTurn = "", liveTaskAnswer = "";
     private String liveConfiguredModel = "", liveReroutedModel = "";
     private boolean liveDeviceSpeech;
+    private String liveDeviceInstructions = "";
     private Approval pendingApproval;
     private File stateFile;
     private SessionStore sessionStore;
@@ -620,9 +621,6 @@ public final class Engine {
             config.put("sandbox_workspace_write", obj("writable_roots", array(), "network_access", false,
                 "exclude_tmpdir_env_var", false, "exclude_slash_tmp", false));
         JSONObject params = threadStartParams(model);
-        if (deviceSpeech) params.put("developerInstructions", params.getString("developerInstructions")
-            + " In this voice chat, your final answer is read aloud as written. Keep it concise. For a tool or device request, report the actual result or a concrete failure without guessing."
-            + replyLanguage);
         params.put("config", config);
         params.put("serviceTier", args.optBoolean("fastMode") ? fastServiceTier(model) : "default");
         String confirmedModel = "";
@@ -649,7 +647,13 @@ public final class Engine {
         liveRemote = activeCodexThreadId(); liveLocal = threadId; liveKey = key;
         liveConfiguredModel = confirmedModel;
         liveDeviceSpeech = deviceSpeech;
-        if (deviceSpeech) { publish(); return obj("key", key, "threadId", threadId); }
+        if (deviceSpeech) {
+            // Loaded thread/resume does not replace developer instructions. Scope this to the current input.
+            liveDeviceInstructions = "For this reply only, the final answer is read aloud as written. Keep it concise unless the user asks otherwise. For a tool or device request, report the actual result or a concrete failure without guessing."
+                + replyLanguage;
+            publish();
+            return obj("key", key, "threadId", threadId);
+        }
         String instructions = "You are the voice interface for this Codex conversation. Delegate requested file and coding work to Codex. Existing permissions and approvals apply. Do not treat ordinary speech interruption as cancelling work.";
         boolean clientReadsResults = processRelease != null;
         if (clientReadsResults) instructions += " For any request requiring a tool or device information, delegate it to Codex. Do not guess results or announce success, refusal, or failure yourself. Wait for the client to supply the completed task result for you to read aloud. Read that result faithfully, including exact values.";
@@ -724,7 +728,9 @@ public final class Engine {
         liveRemote = ""; liveLocal = ""; liveKey = "";
         liveTaskTurn = ""; liveTaskAnswer = "";
         liveConfiguredModel = ""; liveReroutedModel = "";
+        if (liveDeviceSpeech) serverThreadId = "";
         liveDeviceSpeech = false;
+        liveDeviceInstructions = "";
         event("live.event", obj("key", key, "method", "thread/realtime/closed", "params", obj("reason", reason)));
     }
     private void speakLinuxLiveResult(String remote, String turn, String status, JSONObject failure) {
@@ -842,7 +848,8 @@ public final class Engine {
                         if (liveDeviceSpeech) {
                             if (runningTurns.containsKey(liveLocal)) throw new IOException(t("현재 Codex 작업이 끝난 뒤 다시 말씀해 주세요."));
                             result = call("turn/start", obj("threadId", liveRemote, "model", liveConfiguredModel,
-                                "input", array(obj("type", "text", "text", text))));
+                                "input", array(obj("type", "text", "text", text),
+                                    obj("type", "text", "text", liveDeviceInstructions))));
                             String started = result.getJSONObject("turn").getString("id");
                             runningTurns.put(liveLocal, started);
                             syncCurrentTurn();

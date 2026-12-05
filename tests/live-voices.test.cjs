@@ -85,5 +85,22 @@ test('Android speech is opt-in and shows the effective task model', async t => {
     assert.equal(start.args.model, 'selected-model');
     assert.equal(calls.some(call => call.action === 'live.voices'), !expected);
     assert.match($('live-model').textContent, /verified-model/);
+    if (expected) {
+      const base = {key: start.args.key, connected: true, threadId: 'thread', deviceSpeech: true};
+      $('live-text').value = 'Check storage';
+      await live.event('live.audio', {...base, speechPhase: 'working', muted: true});
+      assert.equal($('live-status').textContent, 'Codex 작업 중');
+      assert.equal($('live-listen').hidden, true);
+      assert.equal($('live-text-send').disabled, true);
+      await live.event('live.audio', {...base, speechPhase: 'speaking', muted: false});
+      assert.equal($('live-status').textContent, '답변을 읽는 중…');
+      assert.equal($('live-text-send').disabled, true);
+      await live.event('live.audio', {...base, speechPhase: 'unavailable', error: 'No offline voice'});
+      assert.equal($('live-status').textContent, 'No offline voice');
+      assert.equal($('live-listen').hidden, true);
+      assert.equal($('live-text-send').disabled, true);
+      await live.event('live.audio', {...base, speechPhase: 'listening'});
+      assert.equal($('live-text-send').disabled, false);
+    }
   }
 });

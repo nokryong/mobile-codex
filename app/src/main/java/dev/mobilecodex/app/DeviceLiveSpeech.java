@@ -67,22 +67,23 @@ final class DeviceLiveSpeech implements AutoCloseable {
             }
         }
         if (!ready) {
-            listener.state("ready", t("이 언어에 사용할 오프라인 음성이 없습니다."));
-        } else {
-            // The speech engine runs in a separate process and uses the system media route.
-            speaker.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-            speaker.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override public void onStart(String id) { }
-                @Override public void onDone(String id) { main.post(() -> finishSpeech(id, "")); }
-                @Override public void onError(String id) { main.post(() -> finishSpeech(id, t("기기에서 답변을 읽지 못했습니다."))); }
-            });
+            listener.state("unavailable", t("이 언어에 사용할 오프라인 음성이 없습니다."));
+            return;
         }
-        listen();
+        // The speech engine runs in a separate process and uses the system media route.
+        speaker.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        speaker.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { }
+            @Override public void onDone(String id) { main.post(() -> finishSpeech(id, "")); }
+            @Override public void onError(String id) { main.post(() -> finishSpeech(id, t("기기에서 답변을 읽지 못했습니다."))); }
+        });
+        if (muted) listener.state("ready", "");
+        else listen();
     }
 
     void listen() {
-        if (closed || muted || waitingForResult || !utterance.isEmpty() || recognizer != null) return;
+        if (closed || !ready || muted || waitingForResult || !utterance.isEmpty() || recognizer != null) return;
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             listener.state("ready", t("기기의 음성 인식 서비스를 사용할 수 없습니다. 설정에서 활성화해 주세요."));
             return;
@@ -105,10 +106,11 @@ final class DeviceLiveSpeech implements AutoCloseable {
                 @Override public void onResults(Bundle results) {
                     if (!current()) return;
                     String text = InlineDictation.resultText(results);
-                    releaseRecognizer();
-                    if (text.isBlank()) { listener.state("ready", InlineDictation.errorMessage(SpeechRecognizer.ERROR_NO_MATCH)); return; }
-                    waitingForResult = true;
-                    listener.state("working", "");
+                    if (text.isBlank()) {
+                        releaseRecognizer();
+                        listener.state("ready", InlineDictation.errorMessage(SpeechRecognizer.ERROR_NO_MATCH));
+                        return;
+                    }
                     listener.transcript(text);
                 }
                 @Override public void onPartialResults(Bundle results) { }
@@ -121,6 +123,16 @@ final class DeviceLiveSpeech implements AutoCloseable {
             releaseRecognizer();
             listener.state("ready", InlineDictation.errorMessage(SpeechRecognizer.ERROR_CLIENT));
         }
+    }
+
+    void beginRequest() {
+        if (closed) throw new IllegalStateException(t("음성 연결이 종료되었습니다."));
+        if (!ready) throw new IllegalStateException(t("이 언어에 사용할 오프라인 음성이 없습니다."));
+        if (waitingForResult || !utterance.isEmpty())
+            throw new IllegalStateException(t("현재 Codex 작업이 끝난 뒤 다시 말씀해 주세요."));
+        releaseRecognizer();
+        waitingForResult = true;
+        listener.state("working", "");
     }
 
     void speak(String text) {
@@ -146,7 +158,12 @@ final class DeviceLiveSpeech implements AutoCloseable {
 
     void mute(boolean value) {
         muted = value;
-        if (value) { releaseRecognizer(); listener.state("ready", ""); }
+        if (value) {
+            if (recognizer != null) {
+                releaseRecognizer();
+                listener.state("ready", "");
+            }
+        }
         else listen();
     }
 

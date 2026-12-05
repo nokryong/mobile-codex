@@ -175,6 +175,7 @@ public class LiveSessionTest {
                 case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
                     "sandbox", obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
                         "excludeTmpdirEnvVar", false, "excludeSlashTmp", false), "approvalPolicy", "on-request", "approvalsReviewer", "auto_review");
+                case "thread/resume" -> obj();
                 case "turn/start" -> obj("turn", obj("id", "one-turn"));
                 default -> throw new AssertionError(method);
             };
@@ -192,8 +193,9 @@ public class LiveSessionTest {
         call("live.text", obj("key", "device", "text", "Read the disk value"));
         fails("live.text", obj("key", "device", "text", "Duplicate while busy"));
         assertEquals("selected-model", params("turn/start").getString("model"));
-        assertTrue(params("thread/start").getString("developerInstructions").contains("Respond in English"));
+        assertFalse(params("thread/start").getString("developerInstructions").contains("read aloud as written"));
         assertEquals("Read the disk value", params("turn/start").getJSONArray("input").getJSONObject(0).getString("text"));
+        assertTrue(params("turn/start").getJSONArray("input").getJSONObject(1).getString("text").contains("Respond in English"));
         notice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "one-turn")));
         notice("item/completed", obj("threadId", "remote-live", "turnId", "one-turn", "item",
             obj("id", "actual-result", "type", "agentMessage", "phase", "final_answer", "text", "124131716 KiB")));
@@ -203,6 +205,11 @@ public class LiveSessionTest {
         assertEquals(List.of("124131716 KiB"), spoken);
         assertEquals(1, calls.stream().filter(c -> c.optString("method").equals("turn/start")).count());
         assertFalse(calls.stream().anyMatch(c -> c.optString("method").startsWith("thread/realtime/")));
+        call("chat.send", obj("text", "Now write a longer response.", "model", "selected-model"));
+        assertFalse(params("thread/resume").getString("developerInstructions").contains("read aloud as written"));
+        JSONArray chatInput = params("turn/start").getJSONArray("input");
+        assertEquals("Now write a longer response.", chatInput.getJSONObject(0).getString("text"));
+        assertFalse(chatInput.toString().contains("For this reply only"));
     }
     @Test public void linuxLiveSpeaksOnlyTheCompletedTurnAnswer() throws Exception {
         field("processRelease", new File("official-linux"));

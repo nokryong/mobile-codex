@@ -40,6 +40,11 @@ public class NativeLiveServiceTest {
         public void close() { closed = true; }
     }
     void idle() { shadowOf(Looper.getMainLooper()).idle(); }
+    private static void registerSpeechRecognizer(LiveAudioService service) {
+        ResolveInfo result = new ResolveInfo(); result.serviceInfo = new ServiceInfo();
+        result.serviceInfo.packageName = "test.speech"; result.serviceInfo.name = "Speech";
+        shadowOf(service.getPackageManager()).addResolveInfoForIntent(new Intent(RecognitionService.SERVICE_INTERFACE), result);
+    }
     @Test public void nativePeerOwnsSignalingMuteAndCleanupWithoutWebView() {
         var controller = Robolectric.buildService(LiveAudioService.class).create();
         try {
@@ -51,9 +56,11 @@ public class NativeLiveServiceTest {
             };
             var manager = service.getSystemService(AudioManager.class); manager.setMode(AudioManager.MODE_NORMAL);
             service.begin("one",()->{});
-            assertEquals(AudioManager.MODE_IN_COMMUNICATION,manager.getMode());
+            assertEquals(AudioManager.MODE_NORMAL,manager.getMode());
             AtomicInteger replies = new AtomicInteger();
             service.connect(obj("key","one","model","chosen-model"),(result,error)->{assertNull(error); replies.incrementAndGet();});
+            assertEquals(AudioManager.MODE_IN_COMMUNICATION,manager.getMode());
+            assertNotNull(shadowOf(manager).getLastAudioFocusRequest());
             rtc.listener.offer("native offer"); idle(); assertEquals(1,replies.get());
             service.event("live.event",obj("key","one","method","thread/realtime/sdp","params",obj("sdp","native answer"))); idle();
             assertEquals("native answer",rtc.answer);
@@ -108,9 +115,7 @@ public class NativeLiveServiceTest {
         var controller = Robolectric.buildService(LiveAudioService.class).create();
         try {
             var service = controller.get();
-            ResolveInfo result = new ResolveInfo(); result.serviceInfo = new ServiceInfo();
-            result.serviceInfo.packageName = "test.speech"; result.serviceInfo.name = "Speech";
-            shadowOf(service.getPackageManager()).addResolveInfoForIntent(new Intent(RecognitionService.SERVICE_INTERFACE), result);
+            registerSpeechRecognizer(service);
             Voice offline = new Voice("local-test", Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, Set.of());
             ShadowTextToSpeech.addVoice(offline);
             ShadowTextToSpeech.addVoice(new Voice("not-installed", Locale.US, Voice.QUALITY_VERY_HIGH,
@@ -122,14 +127,14 @@ public class NativeLiveServiceTest {
                 if (action.equals("live.text")) requests.add(args.optString("text"));
                 reply.complete(obj("threadId", "test-thread"), null);
             };
+            var manager = service.getSystemService(AudioManager.class);
             service.begin("one", () -> {});
+            assertEquals(AudioManager.MODE_NORMAL, manager.getMode());
             service.connect(obj("key", "one", "deviceSpeech", true, "language", "en"), (value, error) -> assertNull(error));
             idle();
+            assertEquals(AudioManager.MODE_NORMAL, manager.getMode());
+            assertNull(shadowOf(manager).getLastAudioFocusRequest());
             var output = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance());
-            var focus = shadowOf(service.getSystemService(AudioManager.class)).getLastAudioFocusRequest();
-            focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK);
-            focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
-            idle();
             assertSame(service, LiveAudioService.active());
             output.getOnInitListener().onInit(TextToSpeech.SUCCESS); idle();
             assertEquals(offline, output.getCurrentVoice());
@@ -141,15 +146,123 @@ public class NativeLiveServiceTest {
             input.triggerOnResults(transcript); input.triggerOnResults(transcript); idle();
             assertTrue(input.isDestroyed());
             assertEquals(List.of("Read free space"), requests);
+            service.mute("one", true);
+            assertEquals("working", service.snapshot().optString("speechPhase"));
+            service.mute("one", false);
+            assertEquals("working", service.snapshot().optString("speechPhase"));
             service.event("live.event", obj("key", "old", "method", "deviceSpeech.result", "params", obj("text", "stale"))); idle();
             assertTrue(output.getSpokenTextList().isEmpty());
-            service.event("live.event", obj("key", "one", "method", "deviceSpeech.result", "params", obj("text", "Available: 124131716 KiB"))); idle();
+            service.event("live.event", obj("key", "one", "method", "deviceSpeech.result", "params", obj("text", "Available: 124131716 KiB")));
+            shadowOf(Looper.getMainLooper()).runOneTask();
+            assertEquals("speaking", service.snapshot().optString("speechPhase"));
+            service.mute("one", true);
+            assertEquals("speaking", service.snapshot().optString("speechPhase"));
+            service.mute("one", false);
+            assertEquals("speaking", service.snapshot().optString("speechPhase"));
+            idle();
             assertEquals(List.of("Available: 124131716 KiB"), output.getSpokenTextList());
             service.stop("one");
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
             assertTrue(output.isShutdown());
             assertNull(LiveAudioService.active());
             assertEquals(List.of("Read free space"), requests);
+        } finally { controller.destroy(); }
+    }
+    @Test public void androidSpeechKeepsTheOfflineVoiceErrorAndDoesNotStartRecognition() {
+        var controller = Robolectric.buildService(LiveAudioService.class).create();
+        try {
+            var service = controller.get();
+            registerSpeechRecognizer(service);
+            ShadowTextToSpeech.addVoice(new Voice("online", Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, true, Set.of()));
+            service.backend = (action, args, reply) -> {
+                assertNotEquals("live.text", action);
+                reply.complete(obj("threadId", "test-thread"), null);
+            };
+            var previous = ShadowSpeechRecognizer.getLatestSpeechRecognizer();
+            service.begin("one", () -> {});
+            service.connect(obj("key", "one", "deviceSpeech", true, "language", "en"), (value, error) -> assertNull(error));
+            idle();
+            var output = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance());
+            output.getOnInitListener().onInit(TextToSpeech.SUCCESS); idle();
+            assertEquals("unavailable", service.snapshot().optString("speechPhase"));
+            String error = service.snapshot().optString("error");
+            assertFalse(error.isBlank());
+            service.listen("one");
+            service.mute("one", true);
+            service.mute("one", false);
+            idle();
+            assertSame(previous, ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+            assertEquals(error, service.snapshot().optString("error"));
+            service.submitText(obj("key", "one", "text", "Read the disk value"), (value, failure) -> assertNotNull(failure));
+        } finally { controller.destroy(); }
+    }
+    @Test public void typedAndroidSpeechPausesRecognitionAndResetsAfterSubmissionFailure() {
+        var controller = Robolectric.buildService(LiveAudioService.class).create();
+        try {
+            var service = controller.get();
+            registerSpeechRecognizer(service);
+            ShadowTextToSpeech.addVoice(new Voice("offline", Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, Set.of()));
+            List<Engine.Reply> submissions = new ArrayList<>();
+            service.backend = (action, args, reply) -> {
+                if (action.equals("live.text")) {
+                    assertEquals("Read the disk value", args.optString("text"));
+                    submissions.add(reply);
+                } else reply.complete(obj("threadId", "test-thread"), null);
+            };
+            service.begin("one", () -> {});
+            service.connect(obj("key", "one", "deviceSpeech", true, "language", "en"), (value, error) -> assertNull(error));
+            idle();
+            shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()).getOnInitListener().onInit(TextToSpeech.SUCCESS); idle();
+            var recognizer = ShadowSpeechRecognizer.getLatestSpeechRecognizer();
+            AtomicInteger failures = new AtomicInteger();
+            service.submitText(obj("key", "one", "text", "Read the disk value"), (value, error) -> {
+                assertNotNull(error);
+                failures.incrementAndGet();
+            });
+            assertTrue(shadowOf(recognizer).isDestroyed());
+            assertEquals("working", service.snapshot().optString("speechPhase"));
+            service.listen("one");
+            assertSame(recognizer, ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+            service.submitText(obj("key", "one", "text", "Second task"), (value, error) -> assertNotNull(error));
+            assertEquals(1, submissions.size());
+            submissions.get(0).complete(null, new IllegalStateException("Fixture failed"));
+            idle();
+            assertEquals(1, failures.get());
+            assertEquals("ready", service.snapshot().optString("speechPhase"));
+            assertEquals("Fixture failed", service.snapshot().optString("error"));
+            service.listen("one");
+            assertNotSame(recognizer, ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+        } finally { controller.destroy(); }
+    }
+    @Test public void staleTypedFailureCannotChangeAReplacementSpeechSession() {
+        var controller = Robolectric.buildService(LiveAudioService.class).create();
+        try {
+            var service = controller.get();
+            registerSpeechRecognizer(service);
+            ShadowTextToSpeech.addVoice(new Voice("offline", Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, Set.of()));
+            List<Engine.Reply> submissions = new ArrayList<>();
+            service.backend = (action, args, reply) -> {
+                if (action.equals("live.text")) submissions.add(reply);
+                else reply.complete(obj("threadId", "test-thread"), null);
+            };
+            for (String key : List.of("old", "new")) {
+                service.begin(key, () -> {});
+                service.connect(obj("key", key, "deviceSpeech", true, "language", "en"), (value, error) -> assertNull(error));
+                idle();
+                shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()).getOnInitListener().onInit(TextToSpeech.SUCCESS); idle();
+                if (key.equals("old")) {
+                    service.submitText(obj("key", key, "text", "Old task"), (value, error) -> assertNotNull(error));
+                    service.stop(key);
+                }
+            }
+            assertEquals(1, submissions.size());
+            var currentRecognizer = ShadowSpeechRecognizer.getLatestSpeechRecognizer();
+            submissions.get(0).complete(null, new IllegalStateException("Old failure"));
+            idle();
+            assertSame(currentRecognizer, ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+            assertEquals("new", service.snapshot().optString("key"));
+            assertEquals("listening", service.snapshot().optString("speechPhase"));
+            assertEquals("", service.snapshot().optString("error"));
         } finally { controller.destroy(); }
     }
 }

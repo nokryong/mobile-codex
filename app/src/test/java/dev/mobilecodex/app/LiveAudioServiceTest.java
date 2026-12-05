@@ -14,6 +14,7 @@ import org.robolectric.android.controller.ServiceController;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
+import static dev.mobilecodex.app.core.Json.obj;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk={29,35}, application=Application.class)
@@ -70,8 +71,16 @@ public class LiveAudioServiceTest {
         try {
             var service=controller.get();
             org.robolectric.Shadows.shadowOf(service.getSystemService(AudioManager.class)).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED);
-            try { service.begin("one",()->fail("Never started")); fail("Must reject denied focus"); }
-            catch (IllegalStateException expected) { assertNotNull(expected.getMessage()); }
+            service.backend = (action, args, reply) -> assertEquals("live.stop", action);
+            service.transport = () -> { throw new AssertionError("WebRTC must acquire focus before capture"); };
+            service.begin("one", () -> {});
+            var lock = lock(service);
+            var failures = new AtomicInteger();
+            service.connect(obj("key", "one"), (value, error) -> {
+                assertNotNull(error);
+                failures.incrementAndGet();
+            });
+            assertEquals(1, failures.get()); assertFalse(lock.isHeld());
             assertNull(lock(service));
             assertEquals(0,service.getSystemService(NotificationManager.class).getActiveNotifications().length);
         } finally { controller.destroy(); }
@@ -81,6 +90,9 @@ public class LiveAudioServiceTest {
         try {
             var service=controller.get(); var stopped=new AtomicInteger();
             service.begin("one",stopped::incrementAndGet); var lock=lock(service);
+            service.backend = (action, args, reply) -> assertEquals("live.stop", action);
+            service.transport = NativeLiveServiceTest.Rtc::new;
+            service.connect(obj("key", "one"), (value, error) -> assertNotNull(error));
             Field field=LiveAudioService.class.getDeclaredField("focus"); field.setAccessible(true);
             var focus=(android.media.AudioFocusRequest)field.get(service);
             org.robolectric.Shadows.shadowOf(service.getSystemService(AudioManager.class)).getLastAudioFocusRequest().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS);

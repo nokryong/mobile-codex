@@ -29,6 +29,7 @@
     let deviceSpeech = localStorage.getItem('live-device-speech') === 'true';
     const active = () => !!current;
     const status = text => { $('live-status').textContent = t(text); };
+    const deviceTextReady = session => !session?.deviceSpeech || ['ready', 'listening', 'transcribing'].includes(session.speechPhase);
     function update() {
       const state = getState();
       $('live-device-row').hidden = !state.linux?.voiceEnabled;
@@ -43,7 +44,7 @@
       $('live-task').hidden = !state.busy || !state.turnId;
       $('live-start').disabled = loading || !!current || !!state.busy || !!state.proBusy || !state.account?.type;
       $('live-mute').disabled = !current?.connected;
-      $('live-text-send').disabled = !current?.connected || !!current?.sending || !$('live-text').value.trim();
+      $('live-text-send').disabled = !current?.connected || !!current?.sending || !deviceTextReady(current) || !$('live-text').value.trim();
       $('live-mute').setAttribute('aria-pressed', String(!!current?.muted));
       $('live-mute').setAttribute('aria-label', t(current?.muted ? '마이크 켜기' : '마이크 끄기'));
       $('live-mute').classList.toggle('muted', !!current?.muted);
@@ -129,7 +130,8 @@
       if (data.userCaption !== undefined) $('live-caption-user').textContent = data.userCaption;
       if (data.assistantCaption !== undefined) $('live-caption-assistant').textContent = data.assistantCaption;
       const speechState = {ready:'말할 준비가 되었습니다', listening:'듣고 있어요', transcribing:'음성을 인식하는 중…', working:'Codex 작업 중', speaking:'답변을 읽는 중…'};
-      status(current.connected ? (data.error || (current.muted ? '마이크 꺼짐' : (speechState[current.speechPhase] || '듣고 있어요'))) : '연결 중…');
+      const taskActive = ['working', 'speaking'].includes(current.speechPhase);
+      status(current.connected ? (data.error || (current.muted && !taskActive ? '마이크 꺼짐' : (speechState[current.speechPhase] || '듣고 있어요'))) : '연결 중…');
       update(); changed();
     }
     function animate(session) {
@@ -197,7 +199,7 @@
     $('live-text').addEventListener('input', update);
     $('live-text-form').addEventListener('submit', async e => {
       e.preventDefault(); const session = current, text = $('live-text').value.trim();
-      if (!session?.connected || session.sending || !text) return;
+      if (!session?.connected || session.sending || !deviceTextReady(session) || !text) return;
       session.sending = true;
       $('live-text-send').disabled = true;
       try { await call('live.text', {key:session.key, text}); if ($('live-text').value.trim() === text) $('live-text').value = ''; }
