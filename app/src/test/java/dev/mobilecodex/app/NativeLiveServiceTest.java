@@ -1,17 +1,29 @@
 package dev.mobilecodex.app;
 
 import android.app.Application;
+import android.content.Intent;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
+import android.os.Bundle;
 import android.os.Looper;
+import android.speech.RecognitionService;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSpeechRecognizer;
+import org.robolectric.shadows.ShadowTextToSpeech;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
@@ -90,6 +102,54 @@ public class NativeLiveServiceTest {
             old.listener.error("old failure"); old.listener.connection("connected"); idle();
             assertEquals("two",service.snapshot().optString("key")); assertFalse(next.closed);
             next.listener.error("new failure"); idle(); assertTrue(next.closed);
+        } finally { controller.destroy(); }
+    }
+    @Test public void androidSpeechSubmitsOnceAndReadsOnlyItsOwnResultWithAnOfflineVoice() {
+        var controller = Robolectric.buildService(LiveAudioService.class).create();
+        try {
+            var service = controller.get();
+            ResolveInfo result = new ResolveInfo(); result.serviceInfo = new ServiceInfo();
+            result.serviceInfo.packageName = "test.speech"; result.serviceInfo.name = "Speech";
+            shadowOf(service.getPackageManager()).addResolveInfoForIntent(new Intent(RecognitionService.SERVICE_INTERFACE), result);
+            Voice offline = new Voice("local-test", Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, Set.of());
+            ShadowTextToSpeech.addVoice(offline);
+            ShadowTextToSpeech.addVoice(new Voice("not-installed", Locale.US, Voice.QUALITY_VERY_HIGH,
+                Voice.LATENCY_NORMAL, false, Set.of(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)));
+            ShadowTextToSpeech.addVoice(new Voice("network-test", Locale.US, Voice.QUALITY_VERY_HIGH, Voice.LATENCY_NORMAL, true, Set.of()));
+            List<String> requests = new ArrayList<>();
+            service.transport = () -> { throw new AssertionError("Android speech must not open WebRTC"); };
+            service.backend = (action, args, reply) -> {
+                if (action.equals("live.text")) requests.add(args.optString("text"));
+                reply.complete(obj("threadId", "test-thread"), null);
+            };
+            service.begin("one", () -> {});
+            service.connect(obj("key", "one", "deviceSpeech", true, "language", "en"), (value, error) -> assertNull(error));
+            idle();
+            var output = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance());
+            var focus = shadowOf(service.getSystemService(AudioManager.class)).getLastAudioFocusRequest();
+            focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK);
+            focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+            idle();
+            assertSame(service, LiveAudioService.active());
+            output.getOnInitListener().onInit(TextToSpeech.SUCCESS); idle();
+            assertEquals(offline, output.getCurrentVoice());
+            var input = shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+            Bundle transcript = new Bundle();
+            transcript.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, new ArrayList<>(List.of("Read free space")));
+            input.triggerOnPartialResults(transcript);
+            assertTrue(requests.isEmpty());
+            input.triggerOnResults(transcript); input.triggerOnResults(transcript); idle();
+            assertTrue(input.isDestroyed());
+            assertEquals(List.of("Read free space"), requests);
+            service.event("live.event", obj("key", "old", "method", "deviceSpeech.result", "params", obj("text", "stale"))); idle();
+            assertTrue(output.getSpokenTextList().isEmpty());
+            service.event("live.event", obj("key", "one", "method", "deviceSpeech.result", "params", obj("text", "Available: 124131716 KiB"))); idle();
+            assertEquals(List.of("Available: 124131716 KiB"), output.getSpokenTextList());
+            service.stop("one");
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            assertTrue(output.isShutdown());
+            assertNull(LiveAudioService.active());
+            assertEquals(List.of("Read free space"), requests);
         } finally { controller.destroy(); }
     }
 }

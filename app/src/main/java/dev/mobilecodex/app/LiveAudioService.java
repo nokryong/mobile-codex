@@ -23,6 +23,8 @@ public final class LiveAudioService extends Service implements Engine.Ui {
     private final Handler main = new Handler(Looper.getMainLooper());
     private LiveAudioRoute route;
     private LiveRtc rtc;
+    private DeviceLiveSpeech device;
+    private String speechPhase = "";
     private Engine engine;
     private Engine.Reply pending;
     private String phase = "connecting", threadId = "", error = "", userCaption = "", assistantCaption = "";
@@ -39,6 +41,7 @@ public final class LiveAudioService extends Service implements Engine.Ui {
         if (getApplication() instanceof MobileCodexApp app) { engine = app.engine(); backend = engine::handle; }
     }
     JSONObject snapshot() { return obj("key", key, "phase", phase, "connected", phase.equals("connected"), "muted", muted,
+        "deviceSpeech", device != null, "speechPhase", speechPhase,
         "threadId", threadId, "input", muted ? 0 : inputLevel, "output", outputLevel,
         "recorded", recorded, "played", played, "error", error, "userCaption", userCaption, "assistantCaption", assistantCaption); }
     private void emit() { if (engine != null) engine.liveAudioChanged(snapshot()); }
@@ -51,6 +54,7 @@ public final class LiveAudioService extends Service implements Engine.Ui {
         if (sessionKey == null || sessionKey.isBlank() || !key.isEmpty()) throw new IllegalStateException("Live audio is already active or missing its session key");
         key = sessionKey;
         phase = "connecting"; threadId = ""; error = ""; userCaption = ""; assistantCaption = "";
+        speechPhase = "";
         muted = false; recorded = played = 0; inputLevel = outputLevel = 0;
         try {
             NotificationManager manager = getSystemService(NotificationManager.class);
@@ -74,7 +78,11 @@ public final class LiveAudioService extends Service implements Engine.Ui {
             focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setOnAudioFocusChangeListener(change -> { if (change < 0) stop(sessionKey); }).build();
+                .setOnAudioFocusChangeListener(change -> {
+                    // Android's speech provider manages focus for its own recognition and playback.
+                    if (change == AudioManager.AUDIOFOCUS_LOSS || (device == null && change < 0))
+                        stop(sessionKey);
+                }).build();
             if (getSystemService(AudioManager.class).requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
                 throw new IllegalStateException(t("다른 앱에서 오디오를 사용 중입니다."));
             route = new LiveAudioRoute(this, main); route.begin();
@@ -90,10 +98,11 @@ public final class LiveAudioService extends Service implements Engine.Ui {
     }
 
     void connect(JSONObject parameters, Engine.Reply reply) {
-        if (!parameters.optString("key").equals(key) || key.isEmpty() || rtc != null || backend == null) {
+        if (!parameters.optString("key").equals(key) || key.isEmpty() || rtc != null || device != null || backend == null) {
             reply.complete(null, new IllegalStateException(t("음성 연결을 시작할 수 없습니다."))); return;
         }
         String sessionKey = key; pending = reply;
+        if (parameters.optBoolean("deviceSpeech")) { connectDeviceSpeech(parameters, sessionKey); return; }
         try {
             JSONObject args = new JSONObject(parameters.toString());
             rtc = transport.get();
@@ -123,9 +132,43 @@ public final class LiveAudioService extends Service implements Engine.Ui {
             });
         } catch (Exception e) { fail(t("음성 연결에 실패했습니다. 다시 연결해 주세요.")); }
     }
+    private void connectDeviceSpeech(JSONObject parameters, String sessionKey) {
+        device = new DeviceLiveSpeech(this, parameters.optString("language"), new DeviceLiveSpeech.Listener() {
+            @Override public void transcript(String text) {
+                if (!sessionKey.equals(key)) return;
+                userCaption = text;
+                emit();
+                backend.handle("live.text", obj("key", sessionKey, "text", text), (result, failure) -> main.post(() -> {
+                    if (sessionKey.equals(key) && failure != null) device.requestFailed(failure.getMessage());
+                }));
+            }
+            @Override public void state(String value, String failure) {
+                if (!sessionKey.equals(key)) return;
+                speechPhase = value;
+                error = failure == null ? "" : failure;
+                emit();
+            }
+        });
+        backend.handle("live.start", parameters, (result, failure) -> main.post(() -> {
+            if (!sessionKey.equals(key)) { backend.handle("live.stop", obj("key", sessionKey), (r,e) -> {}); return; }
+            if (failure != null) { fail(failure.getMessage()); return; }
+            threadId = result.optString("threadId");
+            phase = "connected";
+            if (connectTimeout != null) { main.removeCallbacks(connectTimeout); connectTimeout = null; }
+            Engine.Reply response = pending; pending = null;
+            if (response != null) response.complete(snapshot(), null);
+            device.start(); emit();
+        }));
+    }
+    void listen(String sessionKey) {
+        if (!sessionKey.equals(key) || device == null) throw new IllegalStateException(t("음성 연결이 종료되었습니다."));
+        device.listen();
+    }
     void mute(String sessionKey, boolean value) {
-        if (!sessionKey.equals(key) || rtc == null) throw new IllegalStateException(t("음성 연결이 종료되었습니다."));
-        muted = value; rtc.mute(value); emit();
+        if (!sessionKey.equals(key) || (rtc == null && device == null)) throw new IllegalStateException(t("음성 연결이 종료되었습니다."));
+        muted = value;
+        if (device != null) device.mute(value); else rtc.mute(value);
+        emit();
     }
     private void fail(String message) { error = message == null ? t("음성 연결 오류") : message; stop(key); }
     @Override public void event(String name, JSONObject data) { main.post(() -> {
@@ -135,6 +178,10 @@ public final class LiveAudioService extends Service implements Engine.Ui {
         if (method.equals("thread/realtime/sdp") && rtc != null) rtc.answer(params.optString("sdp"));
         else if (method.equals("thread/realtime/error")) fail(params.optString("message"));
         else if (method.equals("thread/realtime/closed")) stop(key);
+        else if (method.equals("deviceSpeech.result") && device != null) {
+            assistantCaption = params.optString("text");
+            device.speak(assistantCaption);
+        }
         else if (method.equals("thread/realtime/transcript/delta") || method.equals("thread/realtime/transcript/done")) {
             boolean user = "user".equals(params.optString("role"));
             String text = method.endsWith("/done") ? params.optString("text") : (user ? userCaption : assistantCaption) + params.optString("delta");
@@ -153,6 +200,7 @@ public final class LiveAudioService extends Service implements Engine.Ui {
         connectTimeout = null;
         if (engine != null) engine.unobserve(this);
         if (rtc != null) { rtc.close(); rtc = null; }
+        if (device != null) { device.close(); device = null; }
         if (route != null) { route.close(); route = null; }
         Engine.Reply response = pending; pending = null;
         if (response != null) response.complete(null, new IllegalStateException(error.isEmpty() ? t("음성 연결이 취소되었습니다.") : error));

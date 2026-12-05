@@ -648,7 +648,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         }
                     }); return;
                 }
-                if (Set.of("live.start", "live.stop", "live.status", "live.mute").contains(action)) {
+                if (Set.of("live.start", "live.stop", "live.status", "live.mute", "live.listen").contains(action)) {
                     runOnUiThread(() -> {
                         try {
                             LiveAudioService service = LiveAudioService.active();
@@ -660,6 +660,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
                                 engine.handle("live.stop", parameters, (result, error) -> respond(id, result, error));
                             } else if (service == null || !key.equals(service.snapshot().optString("key"))) {
                                 respond(id, null, new IllegalStateException(t("음성 연결이 종료되었습니다.")));
+                            } else if (action.equals("live.listen")) {
+                                service.listen(key); respond(id, service.snapshot(), null);
                             } else if (action.equals("live.mute")) {
                                 service.mute(key, parameters.optBoolean("muted")); respond(id, service.snapshot(), null);
                             } else service.connect(parameters, (result, error) -> respond(id, result, error));
