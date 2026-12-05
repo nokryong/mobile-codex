@@ -1473,14 +1473,16 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status()) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
+            + linuxInstructions(linux.status(), processRelease != null) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
     }
-    static String linuxInstructions(JSONObject state) {
+    static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
         if (!state.optBoolean("installed") || !state.optBoolean("enabled"))
             return " Optional Linux development environment is disabled. Do not download or enable it automatically. The user can install and enable it in Settings > Tools.";
-        return " Optional Arch Linux ARM64 environment is enabled. For Linux development commands use the existing shell tool with `mc-linux -- /bin/bash -lc 'command'`; `mc-linux status` reports readiness. "
-            + "It uses the shell's current working directory as /workspace in Linux, so change the host working directory to the requested project first. Files in /workspace are the same project files. "
-            + "Linux packages and /root persist separately from the Android toolchain. Check available commands before assuming a compiler or package is installed. "
+        String shell = officialLinuxRuntime
+            ? "The Codex shell is already inside Arch Linux ARM64. Run Linux commands directly in the selected project's working directory. "
+            : "Optional Arch Linux ARM64 environment is enabled. For Linux development commands use the existing shell tool with `mc-linux -- /bin/bash -lc 'command'`; `mc-linux status` reports readiness. "
+                + "It uses the shell's current working directory as /workspace in Linux, so change the host working directory to the requested project first. Files in /workspace are the same project files. ";
+        return " " + shell + "Linux packages and /root persist separately from the Android toolchain. Check available commands before assuming a compiler or package is installed. "
             + "Use the normal approval policy for Linux commands and package installations. PRoot does not grant Android root or provide a security sandbox. "
             + "Host credentials are not automatically available inside Linux. Do not copy them to work around login requirements. Model inference remains online.";
     }

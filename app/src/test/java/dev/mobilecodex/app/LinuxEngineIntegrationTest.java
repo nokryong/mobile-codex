@@ -51,12 +51,18 @@ public class LinuxEngineIntegrationTest {
         } finally { engine.io.shutdownNow(); }
     }
     @Test public void linuxInstructionsUseNormalShellApprovalsAndDoNotPretendInstallation() {
-        assertTrue(Engine.linuxInstructions(obj("enabled", true, "installed", false)).contains("disabled"));
-        assertFalse(Engine.linuxInstructions(obj("enabled", false, "installed", true)).contains("mc-linux --"));
-        String enabled = Engine.linuxInstructions(obj("enabled", true, "installed", true));
+        assertTrue(Engine.linuxInstructions(obj("enabled", true, "installed", false), false).contains("disabled"));
+        assertFalse(Engine.linuxInstructions(obj("enabled", false, "installed", true), false).contains("mc-linux --"));
+        String enabled = Engine.linuxInstructions(obj("enabled", true, "installed", true), false);
         assertTrue(enabled.contains("mc-linux --"));
         assertTrue(enabled.contains("normal approval policy"));
         assertTrue(enabled.contains("/workspace"));
         assertTrue(enabled.contains("not automatically available"));
+    }
+    @Test public void officialLinuxRuntimeAlreadyHasLinuxShellAccess() {
+        String enabled = Engine.linuxInstructions(obj("enabled", true, "installed", true), true);
+        assertTrue(enabled.contains("Run Linux commands directly"));
+        assertFalse(enabled.contains("mc-linux"));
+        assertTrue(enabled.contains("normal approval policy"));
     }
 }
