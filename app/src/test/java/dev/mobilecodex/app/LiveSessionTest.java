@@ -65,6 +65,119 @@ public class LiveSessionTest {
         assertTrue(live.getString("prompt").contains("Korean"));
         assertTrue(thread.getJSONArray("dynamicTools").length()>0);
     }
+    @Test public void removingAnOptedInLinuxInstallationRestoresBundledLive() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        var marker = context.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready");
+        java.nio.file.Files.createDirectories(marker.getParent());
+        try (var manifest = context.getAssets().open("linux/manifest.json")) {
+            String id = new JSONObject(new String(manifest.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).getString("id");
+            java.nio.file.Files.write(marker, id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        call("linux.enable", obj("enabled", true));
+        assertTrue(call("linux.voice", obj("enabled", true)).getBoolean("voiceEnabled"));
+        call("linux.remove", obj());
+        assertFalse(call("linux.status", obj()).getBoolean("voiceEnabled"));
+        assertFalse(context.getSharedPreferences("settings", 0).contains("voiceEnabled"));
+        call("live.start", args("bundled"));
+        assertFalse(params("thread/realtime/start").getBoolean("clientManagedHandoffs"));
+    }
+    @Test public void linuxLiveUpdatesAndVerifiesAnAlreadyLoadedThreadsSettings() throws Exception {
+        call("live.start", args("one")); call("live.stop", obj("key", "one"));
+        field("processRelease", new File("official-linux"));
+        field("permissionMode", "danger-full-access");
+        field("approvalMode", "allow-all");
+        boolean[] updated = {false};
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> updated[0]
+                    ? obj("model", "next-model", "sandbox", obj("type", "dangerFullAccess"), "approvalPolicy", "never", "approvalsReviewer", "user")
+                    : obj("model", "selection-ignored", "sandbox", obj("type", "workspaceWrite"), "approvalPolicy", "on-request");
+                case "thread/settings/update" -> { updated[0] = true; yield obj(); }
+                case "thread/realtime/start" -> { assertTrue(updated[0]); yield obj(); }
+                default -> throw new AssertionError(method);
+            };
+        });
+        call("live.start", args("two").put("model", "next-model"));
+        JSONObject settings = params("thread/settings/update");
+        assertEquals("remote-live", settings.getString("threadId"));
+        assertEquals("next-model", settings.getString("model"));
+        assertEquals("dangerFullAccess", settings.getJSONObject("sandboxPolicy").getString("type"));
+        assertEquals("never", settings.getString("approvalPolicy"));
+    }
+    @Test public void sameTypeLinuxResumeNormalizesRootsAndNetworkAndChecksReviewer() throws Exception {
+        call("live.start", args("old")); call("live.stop", obj("key", "old"));
+        field("processRelease", new File("official-linux"));
+        field("approvalMode", "auto-review");
+        JSONObject expected = obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+            "excludeTmpdirEnvVar", false, "excludeSlashTmp", false);
+        boolean[] updated = {false};
+        String[] reviewer = {"user"};
+        JSONArray[] runtimeRoots = {array()};
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> obj("model", "selected-model", "approvalPolicy", "on-request", "approvalsReviewer", reviewer[0],
+                    "runtimeWorkspaceRoots", runtimeRoots[0],
+                    "sandbox", updated[0] ? expected : obj("type", "workspaceWrite", "networkAccess", true,
+                        "writableRoots", array("/unintended"), "excludeTmpdirEnvVar", true, "excludeSlashTmp", true));
+                case "thread/settings/update" -> { updated[0] = true; yield obj(); }
+                case "thread/realtime/start" -> obj();
+                default -> throw new AssertionError(method);
+            };
+        });
+        fails("live.start", args("wrong-reviewer"));
+        assertEquals("auto_review", params("thread/settings/update").getString("approvalsReviewer"));
+        assertEquals(expected.toString(), params("thread/settings/update").getJSONObject("sandboxPolicy").toString());
+        reviewer[0] = "guardian_subagent";
+        runtimeRoots[0] = array("/unintended");
+        fails("live.start", args("wrong-root"));
+        runtimeRoots[0] = array();
+        call("live.start", args("matching-reviewer"));
+        assertEquals("matching-reviewer", params("thread/realtime/start").getString("realtimeSessionId"));
+    }
+    @Test public void linuxLiveRejectsAnUnexpectedRuntimeModelBeforeConnectingAudio() throws Exception {
+        field("processRelease", new File("official-linux"));
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/start" -> obj("thread",obj("id","remote-live"), "model", "unexpected-model");
+                default -> throw new AssertionError(method);
+            };
+        });
+        fails("live.start", args("one"));
+        assertFalse(calls.stream().anyMatch(c -> c.optString("method").equals("thread/realtime/start")));
+    }
+    @Test public void linuxLiveSpeaksOnlyTheCompletedTurnAnswer() throws Exception {
+        field("processRelease", new File("official-linux"));
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
+                    "sandbox", obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+                        "excludeTmpdirEnvVar", false, "excludeSlashTmp", false), "approvalPolicy", "on-request", "approvalsReviewer", "auto_review");
+                case "thread/realtime/start", "thread/realtime/appendSpeech" -> obj();
+                default -> throw new AssertionError(method);
+            };
+        });
+        call("live.start", args("one"));
+        assertTrue(params("thread/realtime/start").getBoolean("clientManagedHandoffs"));
+        notice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "work")));
+        notice("item/completed", obj("threadId", "remote-live", "turnId", "work", "item",
+            obj("id", "guess", "type", "agentMessage", "phase", "commentary", "text", "Checking now")));
+        notice("item/completed", obj("threadId", "remote-live", "turnId", "work", "item",
+            obj("id", "result", "type", "agentMessage", "phase", "final_answer", "text", "Five minutes")));
+        assertFalse(calls.stream().anyMatch(c -> c.optString("method").equals("thread/realtime/appendSpeech")));
+        JSONObject completion = obj("threadId", "remote-live", "turn", obj("id", "work", "status", "completed"));
+        notice("turn/completed", completion);
+        notice("turn/completed", completion);
+        assertEquals("Five minutes", params("thread/realtime/appendSpeech").getString("text"));
+        assertEquals(1, calls.stream().filter(c -> c.optString("method").equals("thread/realtime/appendSpeech")).count());
+    }
     @Test public void stoppingVoiceDoesNotInterruptTaskAndStaleStopsCannotEndReplacement()throws Exception {
         call("live.start",args("one"));call("live.stop",obj("key","one"));
         call("live.start",args("two"));int count=calls.size();

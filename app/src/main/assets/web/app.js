@@ -1335,7 +1335,29 @@
     const enabled = node('input'); enabled.id = 'linux-enabled'; enabled.type = 'checkbox'; enabled.setAttribute('role', 'switch');
     const toggle = node('label', null, 'toggle-switch linux-environment-toggle'); toggle.append(enabled, node('span', null, 'toggle-track'));
     const enableRow = node('div', null, 'settings-row linux-enable-row'); const enableCopy = node('span'), enableTitle = node('strong', t('Linux 환경 사용')), enableDescription = node('small', t('Codex와 기본 터미널에서 Linux 명령을 실행합니다.')); enableTitle.id = 'linux-enable-title'; enableDescription.id = 'linux-enable-description'; enableCopy.append(enableTitle, enableDescription); enableRow.append(enableCopy, toggle);
-    card.append(heading, details, status, progress, actions, enableRow); tools.append(card);
+    const voice = node('input'); voice.id = 'linux-voice-enabled'; voice.type = 'checkbox';
+    voice.setAttribute('role', 'switch'); voice.setAttribute('aria-labelledby', 'linux-voice-title');
+    const voiceToggle = node('label', null, 'toggle-switch linux-environment-toggle');
+    voiceToggle.append(voice, node('span', null, 'toggle-track'));
+    const voiceRow = node('div', null, 'settings-row'); voiceRow.id = 'linux-voice-row'; voiceRow.hidden = true;
+    const voiceCopy = node('span'), voiceTitle = node('strong', t('Live에 Linux Codex 사용'));
+    voiceTitle.id = 'linux-voice-title'; voiceCopy.append(voiceTitle);
+    voiceRow.append(voiceCopy, voiceToggle);
+    card.append(heading, details, status, progress, actions, enableRow, voiceRow); tools.append(card);
+    voice.addEventListener('change', async () => {
+      if (linuxRequestPending) return;
+      const wanted = voice.checked;
+      linuxRequestPending = true;
+      try {
+        linuxStatusError = ''; renderLinux();
+        const result = await call('linux.voice', {enabled: wanted});
+        if (linuxStatus(result)) state.linux = result;
+      } catch (error) {
+        linuxStatusError = error.message || t('Linux 음성 설정을 변경하지 못했습니다.');
+      } finally {
+        linuxRequestPending = false; renderLinux();
+      }
+    });
     install.addEventListener('click', async () => { if (linuxRequestPending) return; linuxRequestPending = true; try { linuxStatusError = ''; renderLinux(); const result = await call('linux.install'); if (linuxStatus(result)) state.linux = result; } catch (error) { linuxStatusError = error.message || t('Linux 환경을 설치하지 못했습니다. 다시 시도해 주세요.'); } finally { linuxRequestPending = false; renderLinux(); } });
     cancel.addEventListener('click', async () => { try { await call('linux.cancel'); } catch (error) { linuxStatusError = error.message; renderLinux(); } });
     enabled.addEventListener('change', async () => { if (linuxRequestPending) return; const wanted = enabled.checked; linuxRequestPending = true; try { linuxStatusError = ''; renderLinux(); enabled.checked = wanted; const result = await call('linux.enable', {enabled:wanted}); if (linuxStatus(result)) state.linux = result; } catch (error) { linuxStatusError = error.message || t('Linux 환경을 전환하지 못했습니다.'); } finally { linuxRequestPending = false; renderLinux(); } });
@@ -1345,6 +1367,11 @@
     ensureLinuxUi(); const card = $('linux-environment-card'); if (!card) return;
     const info = linuxStatus(state.linux), supported = !!info && info.supported !== false;
     card.hidden = false;
+    const voice = $('linux-voice-enabled');
+    $('linux-voice-title').textContent = t('Live에 Linux Codex 사용');
+    $('linux-voice-row').hidden = !supported || !info.installed || !Object.hasOwn(info, 'voiceEnabled');
+    voice.checked = !!info?.voiceEnabled;
+    voice.disabled = !supported || !!info.busy || linuxRequestPending || (!info.enabled && !voice.checked);
     const details = $('linux-environment-details'), status = $('linux-environment-status'), progress = $('linux-environment-progress'), install = $('linux-install'), cancel = $('linux-cancel'), remove = $('linux-remove'), enabled = $('linux-enabled'), enableRow = card.querySelector('.linux-enable-row');
     $('linux-environment-title').textContent = t('Linux 환경'); $('linux-environment-description').textContent = t('필요할 때만 내려받아 Codex와 터미널 명령에 사용합니다. 프로젝트 파일은 그대로 유지됩니다.'); $('linux-enable-title').textContent = t('Linux 환경 사용'); $('linux-enable-description').textContent = t('Codex와 기본 터미널에서 Linux 명령을 실행합니다.'); cancel.textContent = t('취소'); remove.textContent = t('Linux 환경 삭제');
     if (!supported) {

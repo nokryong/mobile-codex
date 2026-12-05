@@ -142,6 +142,7 @@ public final class Engine {
     private JSONArray sessions = new JSONArray();
     private JSONObject active;
     private volatile String liveRemote = "", liveLocal = "", liveKey = "";
+    private String liveTaskTurn = "", liveTaskAnswer = "";
     private Approval pendingApproval;
     private File stateFile;
     private SessionStore sessionStore;
@@ -333,7 +334,9 @@ public final class Engine {
         JSONArray summaries = new JSONArray();
         for (int i = sessions.length() - 1; i >= 0; i--) {
             JSONObject s = sessions.optJSONObject(i);
-            if (s != null && !s.optBoolean("deletionPending")) summaries.put(obj("id", s.optString("id"), "title", s.optString("title"),
+            if (s == null || s.optBoolean("deletionPending")) continue;
+            String title = s.optString("title");
+            summaries.put(obj("id", s.optString("id"), "title", "음성 대화".equals(title) ? t(title) : title,
                 "workspace", s.optString("workspace"), "workspaceKey", s.optString("workspaceKey"), "projectId", documents.projectId(s.optString("workspaceKey")),
                 "busy", runningTurns.containsKey(s.optString("id")) || s.optJSONObject("proOperation") != null || groupRunning(s.optString("id")),
                 "approvalPending", s.optBoolean("approvalPending")));
@@ -598,11 +601,16 @@ public final class Engine {
         String model = resolvedModel(args.optString("model"));
         JSONObject config = obj();
         if (!args.optString("effort").isBlank()) config.put("model_reasoning_effort", args.getString("effort"));
+        if (processRelease != null && "workspace-write".equals(permissionMode))
+            config.put("sandbox_workspace_write", obj("writable_roots", array(), "network_access", false,
+                "exclude_tmpdir_env_var", false, "exclude_slash_tmp", false));
         JSONObject params = threadStartParams(model);
         params.put("config", config);
         params.put("serviceTier", args.optBoolean("fastMode") ? fastServiceTier(model) : "default");
         if (active == null || activeCodexThreadId().isBlank()) {
-            String remote = call("thread/start", params).getJSONObject("thread").getString("id");
+            JSONObject started = call("thread/start", params);
+            if (processRelease != null) requireLinuxLiveSettings(started, model);
+            String remote = started.getJSONObject("thread").getString("id");
             if (active == null) {
                 threadId = "local-" + UUID.randomUUID();
                 active = obj("id", threadId, "sessionVersion", 2, "title", t("음성 대화"), "workspace", sessionWorkspaceName(),
@@ -614,24 +622,96 @@ public final class Engine {
         } else {
             if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
             params.remove("dynamicTools"); params.put("threadId", activeCodexThreadId()).put("excludeTurns", true);
-            call("thread/resume", params); serverThreadId = activeCodexThreadId();
+            JSONObject resumed = call("thread/resume", params);
+            serverThreadId = activeCodexThreadId();
+            if (processRelease != null) updateLinuxLiveSettings(model, args.optString("effort"), params.getString("serviceTier"), resumed);
         }
         active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
         liveRemote = activeCodexThreadId(); liveLocal = threadId; liveKey = key;
         String instructions = "You are the voice interface for this Codex conversation. Delegate requested file and coding work to Codex. Existing permissions and approvals apply. Do not treat ordinary speech interruption as cancelling work.";
+        boolean clientReadsResults = processRelease != null;
+        if (clientReadsResults) instructions += " For any request requiring a tool or device information, delegate it to Codex. Do not guess results or announce success, refusal, or failure yourself. Wait for the client to supply the completed task result for you to read aloud. Read that result faithfully, including exact values.";
         if (language.equals("ko")) instructions += " Speak Korean unless the user requests another language.";
         else if (language.equals("en")) instructions += " Speak English unless the user requests another language.";
         JSONObject request = obj("threadId", liveRemote, "version", "v3", "outputModality", "audio", "voice", voice,
-            "transport", obj("type", "webrtc", "sdp", sdp), "clientManagedHandoffs", false,
+            "transport", obj("type", "webrtc", "sdp", sdp), "clientManagedHandoffs", clientReadsResults,
             "includeStartupContext", true, "prompt", instructions, "realtimeSessionId", key);
+        if (clientReadsResults) request.put("realtimeStartInstructions", "Your completed answer will be read aloud. For tool or device requests, base it on the actual completed tool result. If a check failed, state what failed without guessing the result. Keep the answer concise and preserve exact values.");
         try { call("thread/realtime/start", request); publish(); return obj("key", key, "threadId", threadId); }
         catch (Exception error) { stopLive(); throw error; }
+    }
+    private String linuxLiveSandboxType() {
+        return switch (permissionMode) {
+            case "read-only" -> "readOnly";
+            case "danger-full-access" -> "dangerFullAccess";
+            default -> "workspaceWrite";
+        };
+    }
+    private JSONObject linuxLiveSandboxPolicy() {
+        return switch (linuxLiveSandboxType()) {
+            case "dangerFullAccess" -> obj("type", "dangerFullAccess");
+            case "readOnly" -> obj("type", "readOnly", "networkAccess", false);
+            default -> obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+                "excludeTmpdirEnvVar", false, "excludeSlashTmp", false);
+        };
+    }
+    private boolean matchesLinuxLiveSandbox(JSONObject policy) {
+        if (policy == null || !linuxLiveSandboxType().equals(policy.optString("type"))) return false;
+        if ("dangerFullAccess".equals(policy.optString("type"))) return true;
+        if (!Boolean.FALSE.equals(policy.opt("networkAccess"))) return false;
+        if (!"workspaceWrite".equals(policy.optString("type"))) return true;
+        JSONArray roots = policy.optJSONArray("writableRoots");
+        return roots != null && roots.length() == 0 && Boolean.FALSE.equals(policy.opt("excludeTmpdirEnvVar"))
+            && Boolean.FALSE.equals(policy.opt("excludeSlashTmp"));
+    }
+    private void updateLinuxLiveSettings(String model, String effort, String serviceTier, JSONObject resumed) throws Exception {
+        String remote = activeCodexThreadId();
+        JSONObject settings = obj("threadId", remote, "approvalPolicy", approvalPolicy(),
+            "approvalsReviewer", approvalsReviewer(), "serviceTier", serviceTier);
+        if (!model.isBlank()) settings.put("model", model);
+        if (!effort.isBlank()) settings.put("effort", effort);
+        if (!matchesLinuxLiveSandbox(resumed.optJSONObject("sandbox"))) settings.put("sandboxPolicy", linuxLiveSandboxPolicy());
+        // A resume of a loaded thread can return its old model and policy.
+        call("thread/settings/update", settings);
+        requireLinuxLiveSettings(call("thread/resume", obj("threadId", remote, "excludeTurns", true)), model);
+    }
+    private void requireLinuxLiveSettings(JSONObject effective, String requested) throws IOException {
+        String model = effective.optString("model");
+        if (!requested.isBlank() && !requested.equals(model))
+            throw new IOException(t("Linux 음성에 선택한 모델을 적용하지 못했습니다.") + " " + requested);
+        String reviewer = effective.optString("approvalsReviewer");
+        if ("guardian_subagent".equals(reviewer)) reviewer = "auto_review";
+        if (!matchesLinuxLiveSandbox(effective.optJSONObject("sandbox"))
+                || !approvalPolicy().equals(effective.optString("approvalPolicy")) || !approvalsReviewer().equals(reviewer)
+                || !matchesLinuxLiveWorkspaceRoots(effective.optJSONArray("runtimeWorkspaceRoots")))
+            throw new IOException(t("Linux 음성에 선택한 권한을 적용하지 못했습니다. 설정을 확인한 뒤 새 음성 대화를 시작해 주세요."));
+    }
+    private boolean matchesLinuxLiveWorkspaceRoots(JSONArray roots) throws IOException {
+        if (!"workspace-write".equals(permissionMode) || roots == null) return true;
+        File workspace = projectDirectory().getCanonicalFile();
+        for (int i = 0; i < roots.length(); i++) {
+            String root = roots.optString(i);
+            if (root.isBlank() || !new File(root).isAbsolute() || !workspace.equals(new File(root).getCanonicalFile())) return false;
+        }
+        return true;
     }
     private void clearLive(String reason) {
         if (liveKey.isBlank()) return;
         String key = liveKey;
         liveRemote = ""; liveLocal = ""; liveKey = "";
+        liveTaskTurn = ""; liveTaskAnswer = "";
         event("live.event", obj("key", key, "method", "thread/realtime/closed", "params", obj("reason", reason)));
+    }
+    private void speakLinuxLiveResult(String remote, String turn, String status, JSONObject failure) {
+        if (turn.isBlank() || !turn.equals(liveTaskTurn) || !remote.equals(liveRemote)) return;
+        String result = switch (status) {
+            case "completed" -> liveTaskAnswer.isBlank() ? t("Codex 작업이 끝났지만 읽을 답변이 없습니다.") : liveTaskAnswer;
+            case "interrupted" -> t("Codex 작업이 중단되었습니다.");
+            default -> failure == null ? t("Codex 작업이 실패했습니다.") : failure.optString("message", t("Codex 작업이 실패했습니다."));
+        };
+        liveTaskTurn = ""; liveTaskAnswer = "";
+        try { call("thread/realtime/appendSpeech", obj("threadId", remote, "text", result), 5); }
+        catch (Exception e) { error("live.result", obj("threadId", liveLocal, "message", unwrap(e).getMessage()), e); }
     }
     private void stopLive() {
         String remote = liveRemote;
@@ -757,6 +837,13 @@ public final class Engine {
                         linuxCodex.check();
                         // Re-read developer instructions on the next turn, including restored chats.
                         serverThreadId = ""; publish(); reply.complete(linux.status(), null);
+                    }
+                    case "linux.voice" -> {
+                        ensureRuntimeSettingsIdle();
+                        if (loginInProgress) throw new IOException(t("로그인을 마친 뒤 다시 시도해 주세요."));
+                        linux.setVoiceEnabled(args.getBoolean("enabled"));
+                        linuxCodex.check();
+                        publish(); reply.complete(linux.status(), null);
                     }
                     case "linux.remove" -> {
                         ensureRuntimeSettingsIdle();
@@ -1096,7 +1183,11 @@ public final class Engine {
                 return;
             }
             linuxCodex.check();
-            if (!voiceStartup && liveRemote.isBlank()) preferred = linuxCodex.selected();
+            boolean linuxVoiceStartup = voiceStartup && linux.voiceEnabled();
+            if ((!voiceStartup || linuxVoiceStartup) && liveRemote.isBlank())
+                preferred = linuxCodex.selected();
+            if (linuxVoiceStartup && preferred == null && liveRemote.isBlank())
+                throw new IOException(t("Linux 음성을 사용하려면 Linux 환경을 켜고 공식 Codex CLI 설치가 끝날 때까지 기다려 주세요."));
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
                     && !loginInProgress && !hasRunningTurns() && group == null && liveRemote.isBlank()
@@ -1104,6 +1195,8 @@ public final class Engine {
                 stopCodex();
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
+                if (linuxVoiceStartup && processRelease == null)
+                    throw new DiagnosticFailure.EngineBusy(t("현재 Codex 작업을 마친 뒤 Linux 음성을 시작해 주세요."));
                 if (restoreConversation) retryPendingDeletions();
                 publish();
                 return;
@@ -1142,11 +1235,14 @@ public final class Engine {
             linux.configureEnvironment(builder.environment());
             builder.environment().put("CODEX_SELF_EXE", binary.getAbsolutePath());
             if (preferred != null) {
+                File cwd = builder.directory();
                 mountedProjects = documents.codexDirectories();
+                // The Linux launcher also binds the exact working-directory path.
+                mountedProjects.add(cwd);
                 Set<File> mounts = new LinkedHashSet<>(mountedProjects);
                 mounts.add(new File(context.getFilesDir(), "images"));
                 mounts.add(new File(context.getFilesDir(), "attachments"));
-                builder = linuxCodex.server(preferred, processHome, projectDirectory(),
+                builder = linuxCodex.server(preferred, processHome, cwd,
                     builder.command().subList(1, builder.command().size()), mounts.toArray(new File[0]));
             }
             processRelease = preferred;
@@ -1209,8 +1305,10 @@ public final class Engine {
             if (replacing) { if (foregroundRuntime) stopCodex(); else releaseWidgetRuntime(); }
             if (preferred != null && !handshakeCompleted) {
                 linuxCodex.reject(preferred);
-                start(restoreConversation, foregroundRuntime);
-                return;
+                if (!voiceStartup || !linux.voiceEnabled()) {
+                    start(restoreConversation, foregroundRuntime);
+                    return;
+                }
             }
             throw new DiagnosticFailure(detail, e, diagnosticOperation, measured);
         }
@@ -1455,14 +1553,16 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status()) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
+            + linuxInstructions(linux.status(), processRelease != null) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
     }
-    static String linuxInstructions(JSONObject state) {
+    static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
         if (!state.optBoolean("installed") || !state.optBoolean("enabled"))
             return " Optional Linux development environment is disabled. Do not download or enable it automatically. The user can install and enable it in Settings > Tools.";
-        return " Optional Arch Linux ARM64 environment is enabled. For Linux development commands use the existing shell tool with `mc-linux -- /bin/bash -lc 'command'`; `mc-linux status` reports readiness. "
-            + "It uses the shell's current working directory as /workspace in Linux, so change the host working directory to the requested project first. Files in /workspace are the same project files. "
-            + "Linux packages and /root persist separately from the Android toolchain. Check available commands before assuming a compiler or package is installed. "
+        String shell = officialLinuxRuntime
+            ? "The Codex shell is already inside Arch Linux ARM64. Run Linux commands directly in the selected project's working directory. "
+            : "Optional Arch Linux ARM64 environment is enabled. For Linux development commands use the existing shell tool with `mc-linux -- /bin/bash -lc 'command'`; `mc-linux status` reports readiness. "
+                + "It uses the shell's current working directory as /workspace in Linux, so change the host working directory to the requested project first. Files in /workspace are the same project files. ";
+        return " " + shell + "Linux packages and /root persist separately from the Android toolchain. Check available commands before assuming a compiler or package is installed. "
             + "Use the normal approval policy for Linux commands and package installations. PRoot does not grant Android root or provide a security sandbox. "
             + "Host credentials are not automatically available inside Linux. Do not copy them to work around login requirements. Model inference remains online.";
     }
@@ -2616,7 +2716,11 @@ public final class Engine {
                     active = target;
                     if (item != null) imageHandled = withWorkspace(target.optString("workspaceKey"), () -> recordImages(item, completed, p.optString("turnId", turnId)));
                     if (!imageHandled && completed && item != null && "agentMessage".equals(item.optString("type"))) {
-                        message(item.getString("id")).put("text", item.optString("text"));
+                        String text = item.optString("text");
+                        message(item.getString("id")).put("text", text);
+                        String phase = item.optString("phase", "");
+                        if (!liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId")) && liveRemote.equals(remoteEventThreadId)
+                                && !text.isBlank() && (phase.isBlank() || "final_answer".equals(phase))) liveTaskAnswer = text;
                         messageHandled = true;
                     }
                 } finally { active = previous; }
@@ -2627,6 +2731,9 @@ public final class Engine {
             } else if (method.equals("turn/started")) {
                 JSONObject turn = p.optJSONObject("turn"); String started = turn == null ? "" : turn.optString("id");
                 if (!eventThreadId.isBlank() && !started.isBlank()) {
+                    if (processRelease != null && !liveRemote.isBlank() && liveRemote.equals(remoteEventThreadId)) {
+                        liveTaskTurn = started; liveTaskAnswer = "";
+                    }
                     runningTurns.put(eventThreadId, started);
                     GroupRun currentGroup=group;
                     startCodexInvocation(eventThreadId,started,currentGroup!=null&&currentGroup.local.equals(eventThreadId)?currentGroup.codexCallers:new JSONArray().put("user"));
@@ -2675,6 +2782,7 @@ public final class Engine {
                     } finally { active = previous; }
                 }
                 persist(); publish();
+                speakLinuxLiveResult(remoteEventThreadId, completedId, failed ? "failed" : completionStatus, error);
                 GroupRun run = group;
                 if (run != null && target != null && run.local.equals(eventThreadId) && run.codexRunning) {
                     boolean confirmed=!completedId.isBlank()&&completedId.equals(runningId);
