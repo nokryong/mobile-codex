@@ -3043,36 +3043,48 @@ public final class Engine {
 
     private void listLiveShells(LiveShellStop stop) {
         if (pendingLiveShellStop != stop) return;
-        if (!liveShellStopCurrent(stop) || stop.commands().isEmpty()) {
-            finishLiveShellStop(stop, stop.commands().isEmpty());
+        if (!liveShellStopCurrent(stop)) {
+            finishLiveShellStop(stop, false);
+            return;
+        }
+        if (stop.commands().isEmpty()) {
+            finishLiveShellStop(stop, true);
             return;
         }
         try {
             JSONArray terminals = call("thread/backgroundTerminals/list", obj("threadId", stop.remote()), 5).getJSONArray("data");
             // A newer turn or replacement connection may have been queued while list was in flight.
-            io.execute(() -> terminateLiveShells(stop, terminals));
+            io.execute(() -> terminateNextLiveShell(stop, terminals, 0, new HashSet<>()));
         } catch (Exception failure) {
             finishLiveShellStop(stop, false);
         }
     }
 
-    private void terminateLiveShells(LiveShellStop stop, JSONArray terminals) {
+    private void terminateNextLiveShell(LiveShellStop stop, JSONArray terminals, int start,
+                                        Set<String> attemptedProcesses) {
         if (pendingLiveShellStop != stop) return;
-        if (liveShellStopCurrent(stop)) {
-            for (int i = 0; i < terminals.length(); i++) {
-                JSONObject terminal = terminals.optJSONObject(i);
-                if (terminal == null) continue;
-                if (!(terminal.opt("itemId") instanceof String itemId)
-                        || !(terminal.opt("processId") instanceof String processId)) continue;
-                if (processId.isBlank() || !processId.equals(stop.commands().get(itemId))) continue;
-                try {
-                    // The API cannot compare the item ID again after list or attest to OS exit.
-                    JSONObject result = call("thread/backgroundTerminals/terminate", obj("threadId", stop.remote(), "processId", processId), 5);
-                    if (result.optBoolean("terminated")) stop.commands().remove(itemId);
-                } catch (Exception failure) {
-                    // Leave the command unresolved. A timed-out request must not be replayed.
-                }
+        if (!liveShellStopCurrent(stop)) {
+            finishLiveShellStop(stop, false);
+            return;
+        }
+        for (int i = start; i < terminals.length(); i++) {
+            JSONObject terminal = terminals.optJSONObject(i);
+            if (terminal == null) continue;
+            if (!(terminal.opt("itemId") instanceof String itemId)
+                    || !(terminal.opt("processId") instanceof String processId)) continue;
+            if (processId.isBlank() || !processId.equals(stop.commands().get(itemId))
+                    || !attemptedProcesses.add(processId)) continue;
+            try {
+                // The API cannot compare the item ID again after list or attest to OS exit.
+                JSONObject result = call("thread/backgroundTerminals/terminate", obj("threadId", stop.remote(), "processId", processId), 5);
+                if (result.optBoolean("terminated")) stop.commands().remove(itemId);
+            } catch (Exception failure) {
+                // Leave the command unresolved. A timed-out request must not be replayed.
             }
+            int next = i + 1;
+            // Process queued Live or turn changes before another request or the final reply.
+            io.execute(() -> terminateNextLiveShell(stop, terminals, next, attemptedProcesses));
+            return;
         }
         finishLiveShellStop(stop, stop.commands().isEmpty());
     }

@@ -220,7 +220,7 @@ public class LiveSessionTest {
         beginLinuxShellTest((method, params) -> switch (method) {
             case "turn/interrupt" -> obj();
             case LIST_SHELLS -> obj("data", array(terminal("old", "201"), terminal("current", "202"),
-                terminal("user", "203"), terminal("poll", "204"), terminal("other-thread", "205")));
+                terminal("user", "203"), terminal("poll", "204"), terminal("other-thread", "205"), terminal("second", "206")));
             case STOP_SHELL -> obj("terminated", true);
             default -> throw new AssertionError(method);
         });
@@ -229,11 +229,12 @@ public class LiveSessionTest {
         notice("item/started", shell("remote-live", "work", "user", "203", "userShell"));
         notice("item/started", shell("remote-live", "work", "poll", "204", "unifiedExecInteraction"));
         notice("item/started", shell("old-remote", "work", "other-thread", "205", "unifiedExecStartup"));
+        notice("item/started", shell("remote-live", "work", "second", "206", "unifiedExecStartup"));
         call("chat.stop", obj());
         assertEquals("work", params("turn/interrupt").getString("turnId"));
         assertEquals("remote-live", params(STOP_SHELL).getString("threadId"));
-        assertEquals("202", params(STOP_SHELL).getString("processId"));
-        assertEquals(1, stopRequests());
+        assertEquals(List.of("202", "206"), calls.stream().filter(call -> STOP_SHELL.equals(call.optString("method")))
+            .map(call -> call.optJSONObject("params").optString("processId")).collect(java.util.stream.Collectors.toList()));
         assertEquals("linux", call("state", obj()).getJSONObject("live").getString("key"));
     }
     @Test public void linuxLiveStopIncludesStartupNotificationQueuedBeforeInterruptReply() throws Exception {
@@ -288,6 +289,43 @@ public class LiveSessionTest {
         fails("chat.stop", obj());
         assertEquals(0, stopRequests());
     }
+    private void queueInvalidationDuringFirstTermination(boolean closeLive, boolean hasSecondTerminal) throws Exception {
+        List<String> terminated = new ArrayList<>();
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> obj("data", hasSecondTerminal
+                ? array(terminal("first", "202"), terminal("second", "203"))
+                : array(terminal("first", "202")));
+            case STOP_SHELL -> {
+                String processId = params.getString("processId");
+                terminated.add(processId);
+                if ("202".equals(processId)) {
+                    if (closeLive) engine.handle("live.stop", obj("key", "linux"), (value, error) -> {});
+                    else enqueueNotice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "new")));
+                }
+                yield obj("terminated", true);
+            }
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "first", "202", "unifiedExecStartup"));
+        if (hasSecondTerminal)
+            notice("item/started", shell("remote-live", "work", "second", "203", "unifiedExecStartup"));
+        ExecutionException failure = assertThrows(ExecutionException.class, () -> call("chat.stop", obj()));
+        assertTrue(failure.getCause() instanceof java.io.IOException);
+        JSONObject state = call("state", obj());
+        if (closeLive) assertEquals("", state.getJSONObject("live").getString("key"));
+        else assertEquals("new", state.getString("turnId"));
+        assertEquals(List.of("202"), terminated);
+    }
+    @Test public void linuxLiveStopYieldsToANewerTurnBetweenTerminations() throws Exception {
+        queueInvalidationDuringFirstTermination(false, true);
+    }
+    @Test public void linuxLiveStopYieldsToSessionClosureBetweenTerminations() throws Exception {
+        queueInvalidationDuringFirstTermination(true, true);
+    }
+    @Test public void linuxLiveStopChecksSessionIdentityAfterTheFinalTermination() throws Exception {
+        queueInvalidationDuringFirstTermination(true, false);
+    }
     @Test public void linuxLiveStopDoesNotListTerminalsAfterAnUncertainInterrupt() throws Exception {
         beginLinuxShellTest((method, params) -> {
             if (method.equals("turn/interrupt")) throw new java.io.IOException("No response");
@@ -303,6 +341,17 @@ public class LiveSessionTest {
             case "turn/interrupt" -> obj();
             case LIST_SHELLS -> obj("data", array(terminal("current", "202")));
             case STOP_SHELL -> obj("terminated", false);
+            default -> throw new AssertionError(method);
+        });
+        notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
+        fails("chat.stop", obj());
+        assertEquals(1, stopRequests());
+    }
+    @Test public void linuxLiveStopDoesNotRetryAnUncertainProcessWhenTheListRepeatsIt() throws Exception {
+        beginLinuxShellTest((method, params) -> switch (method) {
+            case "turn/interrupt" -> obj();
+            case LIST_SHELLS -> obj("data", array(terminal("current", "202"), terminal("current", "202")));
+            case STOP_SHELL -> throw new java.io.IOException("No termination reply");
             default -> throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
