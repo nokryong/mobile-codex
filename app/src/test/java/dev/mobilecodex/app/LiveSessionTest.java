@@ -65,6 +65,44 @@ public class LiveSessionTest {
         assertTrue(live.getString("prompt").contains("Korean"));
         assertTrue(thread.getJSONArray("dynamicTools").length()>0);
     }
+    @Test public void linuxLiveUpdatesAndVerifiesAnAlreadyLoadedThreadsSettings() throws Exception {
+        call("live.start", args("one")); call("live.stop", obj("key", "one"));
+        field("processRelease", new File("official-linux"));
+        field("permissionMode", "danger-full-access");
+        field("approvalMode", "allow-all");
+        boolean[] updated = {false};
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> updated[0]
+                    ? obj("model", "next-model", "sandbox", obj("type", "dangerFullAccess"), "approvalPolicy", "never")
+                    : obj("model", "selection-ignored", "sandbox", obj("type", "workspaceWrite"), "approvalPolicy", "on-request");
+                case "thread/settings/update" -> { updated[0] = true; yield obj(); }
+                case "thread/realtime/start" -> { assertTrue(updated[0]); yield obj(); }
+                default -> throw new AssertionError(method);
+            };
+        });
+        call("live.start", args("two").put("model", "next-model"));
+        JSONObject settings = params("thread/settings/update");
+        assertEquals("remote-live", settings.getString("threadId"));
+        assertEquals("next-model", settings.getString("model"));
+        assertEquals("dangerFullAccess", settings.getJSONObject("sandboxPolicy").getString("type"));
+        assertEquals("never", settings.getString("approvalPolicy"));
+    }
+    @Test public void linuxLiveRejectsAnUnexpectedRuntimeModelBeforeConnectingAudio() throws Exception {
+        field("processRelease", new File("official-linux"));
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/start" -> obj("thread",obj("id","remote-live"), "model", "unexpected-model");
+                default -> throw new AssertionError(method);
+            };
+        });
+        fails("live.start", args("one"));
+        assertFalse(calls.stream().anyMatch(c -> c.optString("method").equals("thread/realtime/start")));
+    }
     @Test public void stoppingVoiceDoesNotInterruptTaskAndStaleStopsCannotEndReplacement()throws Exception {
         call("live.start",args("one"));call("live.stop",obj("key","one"));
         call("live.start",args("two"));int count=calls.size();

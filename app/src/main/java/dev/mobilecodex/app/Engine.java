@@ -602,7 +602,9 @@ public final class Engine {
         params.put("config", config);
         params.put("serviceTier", args.optBoolean("fastMode") ? fastServiceTier(model) : "default");
         if (active == null || activeCodexThreadId().isBlank()) {
-            String remote = call("thread/start", params).getJSONObject("thread").getString("id");
+            JSONObject started = call("thread/start", params);
+            if (processRelease != null) requireLinuxLiveSettings(started, model);
+            String remote = started.getJSONObject("thread").getString("id");
             if (active == null) {
                 threadId = "local-" + UUID.randomUUID();
                 active = obj("id", threadId, "sessionVersion", 2, "title", t("음성 대화"), "workspace", sessionWorkspaceName(),
@@ -614,7 +616,9 @@ public final class Engine {
         } else {
             if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
             params.remove("dynamicTools"); params.put("threadId", activeCodexThreadId()).put("excludeTurns", true);
-            call("thread/resume", params); serverThreadId = activeCodexThreadId();
+            JSONObject resumed = call("thread/resume", params);
+            serverThreadId = activeCodexThreadId();
+            if (processRelease != null) updateLinuxLiveSettings(model, args.optString("effort"), params.getString("serviceTier"), resumed);
         }
         active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
         liveRemote = activeCodexThreadId(); liveLocal = threadId; liveKey = key;
@@ -626,6 +630,41 @@ public final class Engine {
             "includeStartupContext", true, "prompt", instructions, "realtimeSessionId", key);
         try { call("thread/realtime/start", request); publish(); return obj("key", key, "threadId", threadId); }
         catch (Exception error) { stopLive(); throw error; }
+    }
+    private String linuxLiveSandboxType() {
+        return switch (permissionMode) {
+            case "read-only" -> "readOnly";
+            case "danger-full-access" -> "dangerFullAccess";
+            default -> "workspaceWrite";
+        };
+    }
+    private void updateLinuxLiveSettings(String model, String effort, String serviceTier, JSONObject resumed) throws Exception {
+        String remote = activeCodexThreadId();
+        JSONObject settings = obj("threadId", remote, "approvalPolicy", approvalPolicy(),
+            "approvalsReviewer", approvalsReviewer(), "serviceTier", serviceTier);
+        if (!model.isBlank()) settings.put("model", model);
+        if (!effort.isBlank()) settings.put("effort", effort);
+        String targetSandbox = linuxLiveSandboxType();
+        JSONObject currentSandbox = resumed.optJSONObject("sandbox");
+        if (currentSandbox == null || !targetSandbox.equals(currentSandbox.optString("type"))) {
+            JSONObject policy = obj("type", targetSandbox);
+            if (!targetSandbox.equals("dangerFullAccess")) policy.put("networkAccess", false);
+            if (targetSandbox.equals("workspaceWrite")) policy.put("writableRoots", new JSONArray())
+                .put("excludeTmpdirEnvVar", true).put("excludeSlashTmp", true);
+            settings.put("sandboxPolicy", policy);
+        }
+        // A resume of a loaded thread can return its old model and policy.
+        call("thread/settings/update", settings);
+        requireLinuxLiveSettings(call("thread/resume", obj("threadId", remote, "excludeTurns", true)), model);
+    }
+    private void requireLinuxLiveSettings(JSONObject effective, String requested) throws IOException {
+        String model = effective.optString("model");
+        if (!requested.isBlank() && !requested.equals(model))
+            throw new IOException(t("Linux 음성에 선택한 모델을 적용하지 못했습니다.") + " " + requested);
+        JSONObject sandbox = effective.optJSONObject("sandbox");
+        if (sandbox == null || !linuxLiveSandboxType().equals(sandbox.optString("type"))
+                || !approvalPolicy().equals(effective.optString("approvalPolicy")))
+            throw new IOException(t("Linux 음성에 선택한 권한을 적용하지 못했습니다."));
     }
     private void clearLive(String reason) {
         if (liveKey.isBlank()) return;

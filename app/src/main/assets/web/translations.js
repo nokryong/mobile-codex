@@ -1154,6 +1154,8 @@ window.MobileCodexEnglish = {
   "Linux 환경 삭제": "Remove Linux environment",
   "Linux 환경 사용": "Use Linux environment",
   "Live에 Linux Codex 사용": "Use Linux Codex for Live",
+  "Linux 음성에 선택한 모델을 적용하지 못했습니다.": "Linux Live could not apply the selected model.",
+  "Linux 음성에 선택한 권한을 적용하지 못했습니다.": "Linux Live could not apply the selected permissions.",
   "현재 Codex 작업을 마친 뒤 Linux 음성을 시작해 주세요.": "Finish the current Codex task before starting Linux voice.",
   "Linux 음성 설정을 변경하지 못했습니다.": "Could not change the Linux voice setting.",
   "먼저 Linux 환경을 켜 주세요.": "Enable the Linux environment first.",
