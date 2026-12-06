@@ -1,16 +1,38 @@
-# Debug Android task intake
+# Paired Android development tasks
 
-Use this host helper to submit a task to the Mobile Codex development app already running on an authorized ADB device. The app uses its existing Engine and app-server and opens a dedicated chat. The app-private mailbox requires an unlocked handset, a visible Mobile Codex activity at admission, Phone control consent, and a separate session-only opt-in under **Settings → Tool → ADB task intake**. Select the default Codex model before enabling intake. The release build has no intake.
+The debug build accepts tasks from an authorized ADB host using the app's
+private mailbox and existing Codex app-server. The release build has no task
+intake. At admission the app must be visible and the handset unlocked.
 
-Prepare the bundled runtime using the [development build instructions](../../docs/linux-voice-testing.md). Build the development APK with `./gradlew -PlinuxVoice=true assembleDebug testDebugUnitTest`. Use the existing signing identity and `adb install -r` to update the development package in place. Keep the previous signed APK for rollback.
+Build with the runtime preparation described in the project README, then run
+`./gradlew assembleDebug`. Use the same signing identity for in-place debug
+updates. The upstream app ID is `dev.mobilecodex.app`. A debug build signed
+with a different certificate cannot replace an installed release in place.
 
-Generate a fresh 32-character lowercase hexadecimal request ID and retain it. Keep the task prompt in a private local file.
+1. Generate a dedicated P-256 private key on the host with
+   `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out paired-host.pem`.
+   Keep it protected and export only the public key with
+   `openssl pkey -in paired-host.pem -pubout -outform DER | openssl base64 -A`.
+2. On the handset, open **Settings → Tool → ADB task intake → Pair development
+   host**. Paste the Base64 public key, compare the displayed SHA-256 fingerprint
+   against its DER bytes, and confirm on the handset.
+3. Select an available default Codex model. To grant the paired request phone
+   tools, first connect Mobile Codex's Android Accessibility service. Submit
+   the signed request with an explicit control mode.
 
 ```sh
-python3 tools/task-delegation/bridge_host.py --serial DEVICE --package dev.mobilecodex.app.linuxvoice --id REQUEST_ID --prompt-file task.txt
-python3 tools/task-delegation/bridge_host.py --serial DEVICE --package dev.mobilecodex.app.linuxvoice --id REQUEST_ID --status
+python3 tools/task-delegation/bridge_host.py --serial DEVICE --package dev.mobilecodex.app --id REQUEST_ID --prompt-file task.txt --host-key paired-host.pem --full-phone-control
+python3 tools/task-delegation/bridge_host.py --serial DEVICE --package dev.mobilecodex.app --id REQUEST_ID --status
 ```
 
-Submitted means the request file reached the mailbox. Running means the Engine bound an app-server turn. Completed means that exact turn reached terminal completion. Verify real side effects independently. An uncertain submission or result is a reason to query the same ID. A repeated ID does not run another turn. Do not use a new ID to replay uncertain work.
+Use a fresh 32-character lowercase hexadecimal ID for each new task. Use
+`--no-full-phone-control` to withhold phone tools. Full-control mode applies
+the app-server's Allow All approval policy to the dedicated delegated turn.
+The handheld Stop overlay revokes control and requests interruption of that
+turn. The admission challenge is short-lived and consumed on acceptance.
 
-Use the visible Stop Phone Control overlay or turn off task intake after work. The development APK was smoke-tested on S20 FE and S25 Ultra with GPT‑6.2 Sol. A submitted task opened the assigned dialer on each phone and returned a matching completed receipt. Both retained the original receipt on a duplicate request and stopped accepting new requests after Stop. Active-turn interruption and locked-device operation still require handset checks.
+Submitted means the mailbox received the file. Running means the app
+correlated a turn. Completed means the correlated turn ended successfully.
+Query the same ID after an uncertain result. Verify side effects independently.
+Use the native enrollment dialog to revoke a paired host. Active enrollment is
+session-scoped, and an app process restart ends its active intake.
