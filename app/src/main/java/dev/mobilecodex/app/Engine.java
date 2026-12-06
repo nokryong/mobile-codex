@@ -247,6 +247,7 @@ public final class Engine {
     private DelegatedTask delegatedTask;
     /** Live per-turn authorization for the delegated turn; null means ordinary-chat behavior. */
     private DelegatedTurnPolicy delegatedPolicy;
+    private PhoneUseService.SignedGrant signedPhoneGrant;
     static final long DELEGATION_POLL_MS = 1500;
     /** A gate failure after claim. The id is consumed and the receipt names the gate. */
     private static final class DelegationGate extends IOException {
@@ -767,7 +768,7 @@ public final class Engine {
     }
     public void phoneStateChanged() {
         io.execute(() -> {
-            if ((delegationEnabled || delegatedTask != null) && !delegationPhoneConsent())
+            if ((delegationEnabled || signedPhoneGrant != null) && !delegationPhoneConsent())
                 revokeDelegation("phone_control_revoked");
             publish();
         });
@@ -793,6 +794,7 @@ public final class Engine {
                 if (!saved) throw new IOException("Could not save host enrollment.");
                 signedHostAuthorization = new dev.mobilecodex.app.core.hostproof.HostTaskAuthorization(
                         host.publicKey(), enrollmentId, java.time.Clock.systemUTC());
+                scheduleDelegationPoll();
                 reply.complete(obj("enrolled", true, "fingerprint", host.fingerprint()), null);
             } catch (Exception error) { reply.complete(null, error); }
         });
@@ -827,16 +829,23 @@ public final class Engine {
                     signedHostChallengeDeadline = 0;
                 }
                 delegationEnabled = true;
-                if (delegationPoll == null) delegationPoll = approvalTimer.scheduleWithFixedDelay(
-                    () -> { if (!io.isShutdown()) io.execute(this::scanDelegation); }, 0, DELEGATION_POLL_MS, TimeUnit.MILLISECONDS);
+                scheduleDelegationPoll();
                 publish(); reply.complete(delegationView(), null);
             } catch (Exception e) { reply.complete(null, e); }
         });
     }
+    private void scheduleDelegationPoll() {
+        if (delegationPoll == null) delegationPoll = approvalTimer.scheduleWithFixedDelay(
+                () -> { if (!io.isShutdown()) io.execute(this::scanDelegation); },
+                0, DELEGATION_POLL_MS, TimeUnit.MILLISECONDS);
+    }
+
     /** Revoked by the user, by runtime stop/disconnect, and implicitly by process restart. */
     private void disableDelegation() {
         delegationEnabled = false;
         clearSignedHostChallenge();
+        signedHostAuthorization = null;
+        closeSignedPhoneGrant();
         if (delegationPoll != null) { delegationPoll.cancel(false); delegationPoll = null; }
     }
     private void clearSignedHostChallenge() {
@@ -896,7 +905,7 @@ public final class Engine {
     }
     /** Engine-queue scan: claim bounded inbox entries, dispatch at most one, receipt the rest. */
     private void scanDelegation() {
-        if (delegation == null || !delegationEnabled) return;
+        if (delegation == null || (!delegationEnabled && signedHostAuthorization == null)) return;
         try { refreshSignedHostChallenge(); }
         catch (IOException unavailable) { clearSignedHostChallenge(); }
         List<java.nio.file.Path> pending;
@@ -926,15 +935,23 @@ public final class Engine {
         DelegationMailbox.set(receipt, "createdAtMs", request.createdAtMs());
         try {
             var signed = request.signedMode();
-            if (!delegationEnabled) throw new DelegationGate("not_enabled", t("ADB 작업 수신이 꺼져 있습니다."));
-            requireDelegationSurface();
+            if (signed == null) {
+                if (!delegationEnabled) throw new DelegationGate("not_enabled", t("ADB 작업 수신이 꺼져 있습니다."));
+                requireDelegationSurface();
+            } else {
+                requireDelegationUnlockedSurface();
+            }
             if (delegatedTask != null) throw new DelegationGate("busy", t("이전 ADB 작업이 아직 진행 중입니다."));
             if (sessionStore.recoveryRequired()) throw new DelegationGate("storage_recovery_required", t("대화 기록을 저장할 수 없습니다. 복구가 필요합니다. 원본은 보존되어 있습니다."));
             try { ensureEngineIdle(); } catch (IOException busy) { throw new DelegationGate("engine_busy", busy.getMessage()); }
             try { start(); } catch (Exception failure) { throw new DelegationGate("runtime_unavailable", unwrap(failure).getMessage()); }
             // A runtime swap inside start() revokes the opt-in like any other restart; do not ride through it.
-            if (!delegationEnabled) throw new DelegationGate("runtime_restarted", t("실행 엔진이 다시 시작되어 ADB 작업 수신이 꺼졌습니다. 설정에서 다시 켜 주세요."));
-            requireDelegationSurface();
+            if (signed == null) {
+                if (!delegationEnabled) throw new DelegationGate("runtime_restarted", "");
+                requireDelegationSurface();
+            } else {
+                requireDelegationUnlockedSurface();
+            }
             DelegatedTurnPolicy policy = null;
             if (signed != null) {
                 if (signedHostAuthorization == null) throw new DelegationGate("host_not_enrolled", "");
@@ -951,6 +968,8 @@ public final class Engine {
             // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
             clearActive(); draftAgents = new JSONArray();
             long acceptedAt = System.currentTimeMillis();
+            if (policy != null && policy.fullPhoneControl() && !delegationPhoneConsent())
+                signedPhoneGrant = PhoneUseService.enableForSignedTurn();
             send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy);
             String turn = runningTurns.getOrDefault(threadId, "");
             if (active != null) {
@@ -962,6 +981,7 @@ public final class Engine {
             if (turn.isBlank()) {
                 // The runtime accepted the turn without a receipt we can correlate: never resubmit.
                 DelegationMailbox.set(receipt, "status", "uncertain"); DelegationMailbox.set(receipt, "code", "turn_receipt_missing");
+                closeSignedPhoneGrant();
                 delegation.publish(receipt); publish(); return;
             }
             DelegationMailbox.set(receipt, "turnId", turn); DelegationMailbox.set(receipt, "status", "running");
@@ -969,6 +989,10 @@ public final class Engine {
             delegatedTask = new DelegatedTask(request.id(), threadId, turn, model, request.createdAtMs(), acceptedAt);
             delegation.publish(receipt); publish();
         } catch (Exception failure) {
+            if (delegatedTask == null) {
+                if (request.signedMode() != null) serverThreadId = "";
+                closeSignedPhoneGrant();
+            }
             Throwable cause = unwrap(failure);
             boolean ambiguous = cause instanceof TimeoutException;
             String code = cause instanceof DelegationGate gate ? gate.code : ambiguous ? "dispatch_timeout" : "dispatch_failed";
@@ -979,12 +1003,22 @@ public final class Engine {
             publish();
         }
     }
+    private void closeSignedPhoneGrant() {
+        if (signedPhoneGrant != null) {
+            signedPhoneGrant.close();
+            signedPhoneGrant = null;
+        }
+    }
+
     /** Exactly one terminal receipt per accepted id, written on the engine queue. */
     private void finishDelegatedTask(String status, String code, String reason, String turn) {
         DelegatedTask task = delegatedTask;
         if (task == null || delegation == null) return;
         delegatedTask = null;
+        // A regular follow-up must restore the normal app-server approval settings.
+        if (delegatedPolicy != null) serverThreadId = "";
         delegatedPolicy = null;
+        closeSignedPhoneGrant();
         JSONObject receipt = delegation.receipt(task.id(), status, code, reason);
         DelegationMailbox.set(receipt, "threadId", task.local()); DelegationMailbox.set(receipt, "turnId", turn == null || turn.isBlank() ? task.turn() : turn);
         DelegationMailbox.set(receipt, "model", task.model()); DelegationMailbox.set(receipt, "createdAtMs", task.createdAtMs());
