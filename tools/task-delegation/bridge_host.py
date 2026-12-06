@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """taskmailbox.py — submit a task request to an Android app-private mailbox via adb."""
-import argparse, json, re, shlex, subprocess, sys, time
+import argparse, base64, json, re, shlex, subprocess, sys, time
+from pathlib import Path
+
+from host_task_proof import sign_prompt
 
 MAX_PROMPT_BYTES = 4096
 MAX_REQUEST_BYTES = 16 * 1024
@@ -24,6 +27,7 @@ REMOTE_SUBMIT = (
     'printf PUBLISHED'
 )
 REMOTE_STATUS = 'file="files/delegation/results/$1.json"; test -f "$file" || exit 5; head -c 16385 "$file"'
+REMOTE_CHALLENGE = 'file="files/delegation/challenge.json"; test -f "$file" || exit 5; head -c 1025 "$file"'
 ALLOWED_REASONS = {"queued", "disabled", "consent_required", "busy", "stale", "invalid", "stopped", "interrupted"}
 
 
@@ -57,12 +61,33 @@ def read_receipt(payload, expected_id):
     return 0
 
 
+def signed_request(args, prompt_text):
+    try:
+        response = adb(args.serial, args.package, REMOTE_CHALLENGE, args.id)
+        if response.returncode or len(response.stdout) > 1024:
+            fail("handset has no current signing challenge", 1)
+        state = json.loads(response.stdout.decode("utf-8", "strict"))
+        if not isinstance(state, dict) or set(state) != {"enrollmentId", "challenge", "expiryMs"}:
+            fail("invalid handset challenge", 1)
+        challenge = base64.b64decode(state["challenge"], validate=True)
+        proof = sign_prompt(Path(args.host_key), state["enrollmentId"], challenge,
+                            prompt_text, args.full_phone_control, state["expiryMs"])
+    except (ValueError, TypeError, OSError, RuntimeError, subprocess.SubprocessError):
+        fail("unable to prepare signed request", 1)
+    return {"version": 2, "id": args.id, "prompt": prompt_text,
+            "fullPhoneControl": args.full_phone_control,
+            "proof": base64.b64encode(proof).decode("ascii")}
+
+
 def main():
     ap = argparse.ArgumentParser(description="Android task mailbox submitter")
     ap.add_argument("--serial", required=True)
     ap.add_argument("--package", required=True)
     ap.add_argument("--id", required=True, help="32 lowercase hex chars")
     ap.add_argument("--prompt-file")
+    ap.add_argument("--host-key", help="path to the local key enrolled on the handset")
+    ap.add_argument("--full-phone-control", action=argparse.BooleanOptionalAction,
+                    default=None, help="explicit phone-control mode for a signed request")
     ap.add_argument("--status", action="store_true", help="read-only status check, no submit")
     args = ap.parse_args()
 
@@ -73,7 +98,9 @@ def main():
     if not HEX32.fullmatch(args.id):
         fail("invalid request id", 2)
 
-    if args.status and args.prompt_file:
+    if bool(args.host_key) != (args.full_phone_control is not None):
+        fail("--host-key requires an explicit phone-control choice and vice versa", 2)
+    if args.status and (args.prompt_file or args.host_key):
         fail("--status and --prompt-file are mutually exclusive", 2)
     if args.status:
         try:
@@ -100,8 +127,9 @@ def main():
     if not prompt_text.strip():
         fail("empty prompt", 2)
 
-    request = {"version": 1, "id": args.id, "createdAtMs": int(time.time() * 1000),
-               "prompt": prompt_text}
+    request = signed_request(args, prompt_text) if args.host_key else {
+        "version": 1, "id": args.id, "createdAtMs": int(time.time() * 1000), "prompt": prompt_text,
+    }
     payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
     if len(payload) > MAX_REQUEST_BYTES:
