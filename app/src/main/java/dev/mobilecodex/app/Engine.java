@@ -1,11 +1,14 @@
 package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -233,6 +236,19 @@ public final class Engine {
     private AgentConsent activeAgentConsent;
     private String addAccountRestoreKey = "";
     private record PendingRequest(RpcClient connection, Object id, String method, JSONObject params) {}
+    /** Debug-build ADB task intake (see docs/adb-task-intake.md). Null in release builds: no mailbox exists. */
+    private final DelegationMailbox delegation;
+    /** Explicit per-process UI opt-in, independent of phone control. Never persisted. */
+    private volatile boolean delegationEnabled;
+    private ScheduledFuture<?> delegationPoll;
+    private record DelegatedTask(String id, String local, String turn, String model, long createdAtMs, long acceptedAtMs) {}
+    private DelegatedTask delegatedTask;
+    static final long DELEGATION_POLL_MS = 1500;
+    /** A gate failure after claim. The id is consumed and the receipt names the gate. */
+    private static final class DelegationGate extends IOException {
+        final String code;
+        DelegationGate(String code, String message) { super(message); this.code = code; }
+    }
 
     public Engine(Context context) {
         this.context = context;
@@ -260,6 +276,13 @@ public final class Engine {
         sessionStore = new SessionStore(stateFile);
         try { sessions = sessionStore.sessions(); } catch (IOException impossible) { throw new IllegalStateException(impossible); }
         if (!sessionStore.recoveryRequired()) restoreSessionProjects();
+        // The installed debuggable flag is exactly what makes run-as possible; release builds get no mailbox.
+        DelegationMailbox mailbox = null;
+        if ((context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            try { mailbox = new DelegationMailbox(new File(context.getFilesDir(), "delegation")); mailbox.prepare(); mailbox.reconcile("process_restarted"); }
+            catch (IOException unavailable) { mailbox = null; }
+        }
+        delegation = mailbox;
     }
     public void attach(Ui ui) {
         this.ui = ui;
@@ -358,7 +381,7 @@ public final class Engine {
             "sessionModel", active==null?"":active.optString("model"), "sessionEffort",active==null?"":active.optString("effort"),
             "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
-            "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
+            "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1, "delegation", delegationView(),
             "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
     }
@@ -738,7 +761,147 @@ public final class Engine {
         if (currentLive && method.equals("thread/realtime/error")) stopLive();
         else if (currentLive && method.equals("thread/realtime/closed")) clearLive("closed");
     }
-    public void phoneStateChanged() { io.execute(this::publish); }
+    public void phoneStateChanged() {
+        io.execute(() -> {
+            if ((delegationEnabled || delegatedTask != null) && !delegationPhoneConsent())
+                revokeDelegation("phone_control_revoked");
+            publish();
+        });
+    }
+
+    // ---- Debug-build ADB task intake -------------------------------------------------------------
+    private JSONObject delegationView() {
+        return obj("supported", delegation != null, "enabled", delegationEnabled, "busy", delegatedTask != null,
+            "root", delegation == null ? "" : delegation.root().getAbsolutePath(), "pollMs", DELEGATION_POLL_MS);
+    }
+    boolean isDelegationSupported() { return delegation != null; }
+    /** Only the visible Activity's native consent dialog calls this; never the WebView bridge or a model tool. */
+    void enableDelegationFromUi(Reply reply) {
+        io.execute(() -> {
+            try {
+                if (delegation == null) throw new IOException(t("ADB 작업 수신은 디버그 빌드에서만 사용할 수 있습니다."));
+                requireDelegationSurface();
+                delegationEnabled = true;
+                if (delegationPoll == null) delegationPoll = approvalTimer.scheduleWithFixedDelay(
+                    () -> { if (!io.isShutdown()) io.execute(this::scanDelegation); }, 0, DELEGATION_POLL_MS, TimeUnit.MILLISECONDS);
+                publish(); reply.complete(delegationView(), null);
+            } catch (Exception e) { reply.complete(null, e); }
+        });
+    }
+    /** Revoked by the user, by runtime stop/disconnect, and implicitly by process restart. */
+    private void disableDelegation() {
+        delegationEnabled = false;
+        if (delegationPoll != null) { delegationPoll.cancel(false); delegationPoll = null; }
+    }
+    private boolean delegationPhoneConsent() {
+        return PhoneUseService.status(context).optBoolean("enabled");
+    }
+    private void revokeDelegation(String code) {
+        disableDelegation();
+        DelegatedTask task = delegatedTask;
+        if (task == null) return;
+        JSONObject owner = session(task.local());
+        String remote = owner == null ? "" : codexThreadId(owner);
+        if (!remote.isBlank()) {
+            try {
+                call("turn/interrupt", obj("threadId", remote, "turnId", task.turn()), 10);
+                // The exact terminal event, not this acknowledgement, establishes interruption.
+                return;
+            } catch (Exception ignored) { }
+        }
+        finishDelegatedTask("uncertain", code, "", task.turn());
+    }
+    /** Same visibility contract as phone control: a shown Activity on an unlocked, interactive device. */
+    private void requireDelegationSurface() throws DelegationGate {
+        if (ui == null) throw new DelegationGate("app_not_visible", t("앱 화면이 보이는 동안에만 ADB 작업을 받을 수 있습니다."));
+        KeyguardManager lock = context.getSystemService(KeyguardManager.class);
+        PowerManager power = context.getSystemService(PowerManager.class);
+        if ((lock != null && lock.isDeviceLocked()) || (power != null && !power.isInteractive()))
+            throw new DelegationGate("device_locked", t("기기의 잠금을 직접 해제하고 화면을 켜 주세요."));
+        if (!delegationPhoneConsent())
+            throw new DelegationGate("phone_control_required", t("휴대폰 제어를 켜 주세요."));
+    }
+    /** Engine-queue scan: claim bounded inbox entries, dispatch at most one, receipt the rest. */
+    private void scanDelegation() {
+        if (delegation == null || !delegationEnabled) return;
+        List<java.nio.file.Path> pending;
+        try { pending = delegation.pending(); } catch (IOException unreadable) { return; }
+        for (java.nio.file.Path file : pending) {
+            DelegationMailbox.Request request;
+            try { request = delegation.claim(file); }
+            catch (DelegationMailbox.Rejected receipted) { continue; }
+            catch (IOException unreadable) { continue; }
+            dispatchDelegated(request);
+        }
+    }
+    /** The configured default for new chats, verified against the live catalog. Nothing is substituted. */
+    private String delegationModel() throws DelegationGate {
+        JSONObject defaults = providerSettings.preference("codex");
+        String configured = defaults.optString("model");
+        if (models.length() == 0) throw new DelegationGate("model_catalog_unavailable", t("모델 목록을 아직 불러오지 못했습니다."));
+        if (configured.isBlank()) throw new DelegationGate("model_unavailable", t("기본 모델이 설정되어 있지 않습니다."));
+        for (int i = 0; i < models.length(); i++) {
+            JSONObject candidate = models.optJSONObject(i);
+            if (candidate != null && (configured.equals(candidate.optString("model")) || configured.equals(candidate.optString("id")))) return configured;
+        }
+        throw new DelegationGate("model_unavailable", t("설정된 기본 모델을 현재 모델 목록에서 찾을 수 없습니다."));
+    }
+    private void dispatchDelegated(DelegationMailbox.Request request) {
+        JSONObject receipt = delegation.receipt(request.id(), "rejected", "", "");
+        DelegationMailbox.set(receipt, "createdAtMs", request.createdAtMs());
+        try {
+            if (!delegationEnabled) throw new DelegationGate("not_enabled", t("ADB 작업 수신이 꺼져 있습니다."));
+            requireDelegationSurface();
+            if (delegatedTask != null) throw new DelegationGate("busy", t("이전 ADB 작업이 아직 진행 중입니다."));
+            if (sessionStore.recoveryRequired()) throw new DelegationGate("storage_recovery_required", t("대화 기록을 저장할 수 없습니다. 복구가 필요합니다. 원본은 보존되어 있습니다."));
+            try { ensureEngineIdle(); } catch (IOException busy) { throw new DelegationGate("engine_busy", busy.getMessage()); }
+            try { start(); } catch (Exception failure) { throw new DelegationGate("runtime_unavailable", unwrap(failure).getMessage()); }
+            // A runtime swap inside start() revokes the opt-in like any other restart; do not ride through it.
+            if (!delegationEnabled) throw new DelegationGate("runtime_restarted", t("실행 엔진이 다시 시작되어 ADB 작업 수신이 꺼졌습니다. 설정에서 다시 켜 주세요."));
+            requireDelegationSurface();
+            String model = delegationModel();
+            DelegationMailbox.set(receipt, "model", model);
+            // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
+            clearActive(); draftAgents = new JSONArray();
+            long acceptedAt = System.currentTimeMillis();
+            send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false);
+            String turn = runningTurns.getOrDefault(threadId, "");
+            if (active != null) {
+                active.put("title", "[ADB] " + active.optString("title"));
+                active.put("delegation", obj("id", request.id()));
+                persist();
+            }
+            DelegationMailbox.set(receipt, "threadId", threadId); DelegationMailbox.set(receipt, "acceptedAtMs", acceptedAt);
+            if (turn.isBlank()) {
+                // The runtime accepted the turn without a receipt we can correlate: never resubmit.
+                DelegationMailbox.set(receipt, "status", "uncertain"); DelegationMailbox.set(receipt, "code", "turn_receipt_missing");
+                delegation.publish(receipt); publish(); return;
+            }
+            DelegationMailbox.set(receipt, "turnId", turn); DelegationMailbox.set(receipt, "status", "running");
+            delegatedTask = new DelegatedTask(request.id(), threadId, turn, model, request.createdAtMs(), acceptedAt);
+            delegation.publish(receipt); publish();
+        } catch (Exception failure) {
+            Throwable cause = unwrap(failure);
+            boolean ambiguous = cause instanceof TimeoutException;
+            String code = cause instanceof DelegationGate gate ? gate.code : ambiguous ? "dispatch_timeout" : "dispatch_failed";
+            DelegationMailbox.set(receipt, "status", ambiguous ? "uncertain" : "rejected");
+            DelegationMailbox.set(receipt, "code", code);
+            DelegationMailbox.set(receipt, "reason", "");
+            try { delegation.publish(receipt); } catch (IOException ignored) { /* The work file remains; restart reconciliation reports it. */ }
+            publish();
+        }
+    }
+    /** Exactly one terminal receipt per accepted id, written on the engine queue. */
+    private void finishDelegatedTask(String status, String code, String reason, String turn) {
+        DelegatedTask task = delegatedTask;
+        if (task == null || delegation == null) return;
+        delegatedTask = null;
+        JSONObject receipt = delegation.receipt(task.id(), status, code, reason);
+        DelegationMailbox.set(receipt, "threadId", task.local()); DelegationMailbox.set(receipt, "turnId", turn == null || turn.isBlank() ? task.turn() : turn);
+        DelegationMailbox.set(receipt, "model", task.model()); DelegationMailbox.set(receipt, "createdAtMs", task.createdAtMs());
+        DelegationMailbox.set(receipt, "acceptedAtMs", task.acceptedAtMs()); DelegationMailbox.set(receipt, "finishedAtMs", System.currentTimeMillis());
+        try { delegation.publish(receipt); } catch (IOException ignored) { /* Restart reconciliation marks the surviving work file uncertain. */ }
+    }
     public void handle(String action, JSONObject args, Reply reply) {
         // The terminal owns its bounded writer and stop deadline. These controls
         // must also respond while the Codex queue is waiting on an RPC.
@@ -814,6 +977,9 @@ public final class Engine {
                     }
                     case "state" -> reply.complete(snapshot(), null);
                     case "phone.stop" -> { publish(); reply.complete(snapshot(), null); }
+                    case "delegation.status" -> reply.complete(delegationView(), null);
+                    case "delegation.disable" -> { revokeDelegation("operator_disabled"); publish(); reply.complete(delegationView(), null); }
+                    case "delegation.scan" -> { scanDelegation(); reply.complete(delegationView(), null); }
                     case "runtime.start" -> { autoRestorePaused = false; start(); event("diagnostics.cleared", obj("operation", "start")); reply.complete(snapshot(), null); }
                     case "auth.refresh" -> { refreshAccount(); reply.complete(snapshot(), null); }
                     case "models.refresh" -> {
@@ -1147,6 +1313,8 @@ public final class Engine {
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         armedChatQueues.clear();
         for (String local : new ArrayList<>(codexInvocations.keySet())) finishCodexInvocation(local, "", "interrupted");
+        // The transport is gone before the turn's own completion was observed: keep that ambiguity.
+        finishDelegatedTask("uncertain", "runtime_stopped", "", "");
         runningTurns.clear();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject value = sessions.optJSONObject(i);
@@ -1335,7 +1503,7 @@ public final class Engine {
         pendingLogin = null;
         publishDiagnostic(diagnostic, duringLogin ? "auth.login" : hasRunningTurns() ? "chat.send" : "runtime.start");
         if (launched.isAlive()) launched.destroyForcibly();
-        PhoneUseService.stopControl();
+        PhoneUseService.stopControl(); disableDelegation();
         widgetProcess = null; process = null; rpc = null;
         requests.forEach((key, value) -> event("server.resolved", obj("key", key)));
         requests.clear();
@@ -2759,6 +2927,12 @@ public final class Engine {
                 JSONObject error = turn == null ? null : turn.optJSONObject("error");
                 boolean failed = !interrupted && ("failed".equals(completionStatus) || error != null);
                 finishCodexInvocation(eventThreadId,completedId,interrupted?"interrupted":failed?"failed":"completed");
+                if (delegatedTask != null && delegatedTask.local().equals(eventThreadId)) {
+                    if (delegatedTask.turn().equals(completedId) && Set.of("completed", "failed", "interrupted").contains(completionStatus))
+                        finishDelegatedTask(interrupted ? "interrupted" : failed ? "failed" : "completed", failed ? "turn_failed" : "", "", completedId);
+                    else if (completedId.isBlank() || delegatedTask.turn().equals(completedId))
+                        finishDelegatedTask("uncertain", "terminal_receipt_incomplete", "", delegatedTask.turn());
+                }
                 if(interrupted||failed)armedChatQueues.remove(eventThreadId);
                 if (currentThread && (interrupted || failed)) status = interrupted ? t("작업 중지됨") : t("작업 실패");
                 if (target != null && !eventThreadId.isBlank() && !completedId.isBlank() && completedId.equals(runningId)
@@ -2996,7 +3170,7 @@ public final class Engine {
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "cancelled", t("Codex 실행이 중지되어 Pro 문의를 취소했습니다."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         loginInProgress = false;
-        PhoneUseService.stopControl();
+        PhoneUseService.stopControl(); disableDelegation();
         if (pendingApproval != null) pendingApproval.decision.complete(false);
         Process old = process; widgetProcess = null; process = null;
         if (old != null) {
