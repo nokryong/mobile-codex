@@ -80,7 +80,7 @@ class BoundaryTests(unittest.TestCase):
 
     @mock.patch("bridge_host.subprocess.run")
     def test_wrong_receipt_id_rejected_no_new_submit(self, run):
-        wrong = json.dumps({"version": 1, "id": "b" * 32, "status": "accepted"}).encode()
+        wrong = json.dumps({"version": 1, "id": "b" * 32, "status": "running"}).encode()
         run.return_value = subprocess.CompletedProcess([], returncode=0, stdout=wrong, stderr=b"")
         code, _, _ = run_main(["--serial", SER, "--package", PKG, "--id", GOOD_ID, "--status"])
         self.assertEqual(code, 1)
@@ -88,12 +88,12 @@ class BoundaryTests(unittest.TestCase):
 
     @mock.patch("bridge_host.subprocess.run")
     def test_status_ok_and_bad_status_value(self, run):
-        good = json.dumps({"version": 1, "id": GOOD_ID, "status": "accepted",
+        good = json.dumps({"version": 1, "id": GOOD_ID, "status": "running",
                            "reason": "queued"}).encode()
         run.return_value = subprocess.CompletedProcess([], returncode=0, stdout=good, stderr=b"")
         code, out, _ = run_main(["--serial", SER, "--package", PKG, "--id", GOOD_ID, "--status"])
         self.assertEqual(code, 0)
-        self.assertIn("status: accepted", out)
+        self.assertIn("status: running", out)
         self.assertIn("reason: queued", out)
         bad = json.dumps({"version": 1, "id": GOOD_ID, "status": "weird"}).encode()
         run.return_value = subprocess.CompletedProcess([], returncode=0, stdout=bad, stderr=b"")

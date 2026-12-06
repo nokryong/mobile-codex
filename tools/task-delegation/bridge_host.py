@@ -3,8 +3,9 @@
 import argparse, json, re, shlex, subprocess, sys, time
 
 MAX_PROMPT_BYTES = 4096
-MAX_RESULT_BYTES = 65536
-ALLOWED_STATUS = ("accepted", "rejected", "completed", "failed", "uncertain")
+MAX_REQUEST_BYTES = 16 * 1024
+MAX_RESULT_BYTES = 16 * 1024
+ALLOWED_STATUS = ("running", "rejected", "completed", "failed", "interrupted", "uncertain")
 MAX_STATUS_LEN = 16
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
 SERIAL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -22,7 +23,7 @@ REMOTE_SUBMIT = (
     'test ! -e "$stage" || exit 4; '
     'printf PUBLISHED'
 )
-REMOTE_STATUS = 'file="files/delegation/results/$1.json"; test -f "$file" || exit 5; head -c 65537 "$file"'
+REMOTE_STATUS = 'file="files/delegation/results/$1.json"; test -f "$file" || exit 5; head -c 16385 "$file"'
 ALLOWED_REASONS = {"queued", "disabled", "consent_required", "busy", "stale", "invalid", "stopped", "interrupted"}
 
 
@@ -96,12 +97,15 @@ def main():
         prompt_text = prompt.decode("utf-8", "strict")
     except UnicodeDecodeError:
         fail("prompt not valid UTF-8", 2)
-    if not prompt_text:
+    if not prompt_text.strip():
         fail("empty prompt", 2)
 
     request = {"version": 1, "id": args.id, "createdAtMs": int(time.time() * 1000),
                "prompt": prompt_text}
     payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    if len(payload) > MAX_REQUEST_BYTES:
+        fail("encoded request too large", 2)
 
     try:
         proc = adb(args.serial, args.package, REMOTE_SUBMIT, args.id, stdin=payload)
