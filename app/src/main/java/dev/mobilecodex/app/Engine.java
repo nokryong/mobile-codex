@@ -243,6 +243,8 @@ public final class Engine {
     private ScheduledFuture<?> delegationPoll;
     private record DelegatedTask(String id, String local, String turn, String model, long createdAtMs, long acceptedAtMs) {}
     private DelegatedTask delegatedTask;
+    /** Live per-turn authorization for the delegated turn; null means ordinary-chat behavior. */
+    private DelegatedTurnPolicy delegatedPolicy;
     static final long DELEGATION_POLL_MS = 1500;
     /** A gate failure after claim. The id is consumed and the receipt names the gate. */
     private static final class DelegationGate extends IOException {
@@ -882,6 +884,8 @@ public final class Engine {
         JSONObject receipt = delegation.receipt(request.id(), "rejected", "", "");
         DelegationMailbox.set(receipt, "createdAtMs", request.createdAtMs());
         try {
+            // Signed dispatch stays rejected until the lead wires enrollment.
+            // This slice only adds the turn-scoping policy and its checks; no fake success.
             if (request.signedMode() != null)
                 throw new DelegationGate("signed_intake_not_enabled", "");
             if (!delegationEnabled) throw new DelegationGate("not_enabled", t("ADB 작업 수신이 꺼져 있습니다."));
@@ -930,6 +934,7 @@ public final class Engine {
         DelegatedTask task = delegatedTask;
         if (task == null || delegation == null) return;
         delegatedTask = null;
+        delegatedPolicy = null;
         JSONObject receipt = delegation.receipt(task.id(), status, code, reason);
         DelegationMailbox.set(receipt, "threadId", task.local()); DelegationMailbox.set(receipt, "turnId", turn == null || turn.isBlank() ? task.turn() : turn);
         DelegationMailbox.set(receipt, "model", task.model()); DelegationMailbox.set(receipt, "createdAtMs", task.createdAtMs());
@@ -1771,9 +1776,20 @@ public final class Engine {
     private String approvalPolicy() { return "allow-all".equals(approvalMode) ? "never" : "on-request"; }
     private String approvalsReviewer() { return "auto-review".equals(approvalMode) ? "auto_review" : "user"; }
     private JSONObject threadStartParams(String model) throws Exception {
+        return threadStartParams(model, null);
+    }
+    /**
+     * Turn-scoped thread params for issue #123. A {@code null} policy preserves
+     * ordinary-chat behavior exactly. An explicit owner-approved policy withholds
+     * phone tools when {@code fullPhoneControl} is false and scopes Allow All
+     * ({@code approvalPolicy=never}) to {@code true} only.
+     */
+    private JSONObject threadStartParams(String model, DelegatedTurnPolicy policy) throws Exception {
         model = resolvedModel(model);
-        JSONObject params = obj("cwd", projectDirectory().getAbsolutePath(), "sandbox", permissionMode, "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer(),
-            "developerInstructions", workspaceInstructions(model), "dynamicTools", ToolCatalog.all());
+        String approval = policy == null ? approvalPolicy() : policy.approvalPolicy(approvalPolicy());
+        JSONArray tools = policy == null ? ToolCatalog.all() : policy.dynamicTools();
+        JSONObject params = obj("cwd", projectDirectory().getAbsolutePath(), "sandbox", permissionMode, "approvalPolicy", approval, "approvalsReviewer", approvalsReviewer(),
+            "developerInstructions", workspaceInstructions(model), "dynamicTools", tools);
         if (!model.isEmpty()) params.put("model", model);
         return params;
     }
@@ -2507,7 +2523,17 @@ public final class Engine {
         else if (projectPath != null && projectPath.matches("/projects/[A-Za-z0-9_-]+")) scoped = projectPath + "/c/" + conversationId;
         return normalized.equals(scoped) ? normalized : "";
     }
+    /** Ordinary chats: no delegated policy, behavior unchanged. */
     private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro) throws Exception {
+        send(text, model, effort, attachmentIds, skills, mentions, fastMode, consultPro, null);
+    }
+    /**
+     * Turn-scoped send for issue #123. The policy must be explicit and
+     * owner-approved; {@code null} keeps the normal overload's behavior.
+     * Verifies the app-server's effective approval/sandbox when the response
+     * carries them.
+     */
+    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, DelegatedTurnPolicy policy) throws Exception {
         if (!liveRemote.isBlank()) throw new IOException(t("음성 화면에서 메시지를 보내거나 음성 대화를 종료해 주세요."));
         // A new message from the user ends the previous answering order.
         GroupRun previousRun = group; if (previousRun != null) cancelGroup(previousRun);
@@ -2535,8 +2561,10 @@ public final class Engine {
         JSONObject candidate = null;
         String candidateRemoteId = "", candidateLocalId = "";
         if (active == null) {
-            JSONObject params = threadStartParams(actualModel);
+            JSONObject params = threadStartParams(actualModel, policy);
             JSONObject thread = call("thread/start", params).getJSONObject("thread");
+            if (policy != null) DelegatedTurnPolicy.verifyServerResponse(thread,
+                policy.approvalPolicy(approvalPolicy()), permissionMode);
             candidateRemoteId = thread.getString("id");
             candidateLocalId = "local-" + UUID.randomUUID();
             candidate = obj("id", candidateLocalId, "sessionVersion", 2, "codexThreadId", candidateRemoteId,
@@ -2546,7 +2574,9 @@ public final class Engine {
         } else {
             if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
             if (activeCodexThreadId().isBlank()) {
-                JSONObject thread = call("thread/start", threadStartParams(actualModel)).getJSONObject("thread");
+                JSONObject thread = call("thread/start", threadStartParams(actualModel, policy)).getJSONObject("thread");
+                if (policy != null) DelegatedTurnPolicy.verifyServerResponse(thread,
+                    policy.approvalPolicy(approvalPolicy()), permissionMode);
                 candidateRemoteId = thread.getString("id");
             } else resumeRemote(!actualModel.equals(active.optString("model")), actualModel);
         }
@@ -2592,7 +2622,8 @@ public final class Engine {
         }
         busy = true; status = t("작업 중"); publish();
         try {
-            JSONObject params = obj("threadId", targetRemote, "input", input, "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer());
+            String turnApproval = policy == null ? approvalPolicy() : policy.approvalPolicy(approvalPolicy());
+            JSONObject params = obj("threadId", targetRemote, "input", input, "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", turnApproval, "approvalsReviewer", approvalsReviewer());
             if (!actualModel.isEmpty()) params.put("model", actualModel);
             if (!effort.isEmpty()) params.put("effort", effort);
             if (serviceTierForTurn != null) params.put("serviceTierForTurn", serviceTierForTurn);
@@ -3123,6 +3154,9 @@ public final class Engine {
             toolRequestThread = requestThreadId;
             try { withWorkspace(requestWorkspaceKey, () -> {
                 if (PhoneToolCatalog.NAMES.contains(tool)) {
+                    DelegatedTurnPolicy.checkPhoneToolForTurn(delegatedPolicy,
+                        requestSession.optBoolean("signedHostTask"),
+                        requestThreadId, p.optString("turnId"), tool);
                     if (tool.equals("mobile_phone_action") && permissionMode.equals("read-only"))
                         throw new IOException(t("읽기 전용 모드에서는 화면 조회만 가능합니다. 조작하려면 작업 권한을 변경해 주세요."));
                     connection.respond(id, PhoneUseService.execute(context, tool, args));
