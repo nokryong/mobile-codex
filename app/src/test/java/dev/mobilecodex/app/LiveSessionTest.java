@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import android.app.Application;
+import dev.mobilecodex.app.core.DiagnosticFailure;
 import org.json.*;
 import org.junit.*;
 import org.junit.runner.RunWith;
@@ -65,6 +66,147 @@ public class LiveSessionTest {
         assertTrue(live.getString("prompt").contains("Korean"));
         assertTrue(thread.getJSONArray("dynamicTools").length()>0);
     }
+    private String reopenWithMissingRollout(boolean hasHistory, int errorCode, String reportedRemote) throws Exception {
+        String local = call("live.start", args("original")).getString("threadId");
+        if (hasHistory) call("live.text", obj("key", "original", "text", "Keep this message"));
+        call("live.stop", obj("key", "original"));
+        teardown();
+        engine = new Engine(RuntimeEnvironment.getApplication());
+        field("account", obj("type", "chatgpt"));
+        field("processRelease", new File("official-linux"));
+        call("chat.resume", obj("id", local));
+        calls.clear();
+        JSONObject settings = obj("model", "selected-model", "approvalPolicy", "on-request",
+            "approvalsReviewer", "auto_review", "sandbox", obj("type", "workspaceWrite", "networkAccess", false,
+                "writableRoots", array(), "excludeTmpdirEnvVar", false, "excludeSlashTmp", false));
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> {
+                    if ("remote-live".equals(params.optString("threadId")))
+                        throw new DiagnosticFailure.RpcFailure("no rollout found for thread id " + reportedRemote, obj("code", errorCode));
+                    assertEquals("replacement", params.getString("threadId"));
+                    yield settings;
+                }
+                case "thread/start" -> new JSONObject(settings.toString()).put("thread", obj("id", "replacement"));
+                case "thread/settings/update", "thread/realtime/start", "thread/realtime/stop" -> obj();
+                default -> throw new AssertionError("Unexpected RPC: " + method);
+            };
+        });
+        return local;
+    }
+
+    @Test public void reconnectReplacesOnlyAnEmptyMissingRolloutInTheSameChat() throws Exception {
+        String local = reopenWithMissingRollout(false, -32600, "remote-live");
+        call("live.voices", obj());
+        assertFalse(calls.stream().anyMatch(call -> "thread/resume".equals(call.optString("method"))));
+        assertEquals(local, call("live.start", args("recovered")).getString("threadId"));
+        assertEquals("selected-model", params("thread/start").getString("model"));
+        assertTrue(params("thread/start").has("dynamicTools"));
+        assertEquals("replacement", params("thread/realtime/start").getString("threadId"));
+        call("live.stop", obj("key", "recovered"));
+        assertEquals(local, call("live.start", args("reconnected")).getString("threadId"));
+        assertEquals("replacement", params("thread/resume").getString("threadId"));
+        JSONObject state = call("state", obj());
+        assertEquals("chatgpt", state.getJSONObject("account").getString("type"));
+        assertEquals(1, state.getJSONArray("sessions").length());
+        assertEquals(1, calls.stream().filter(call -> "thread/start".equals(call.optString("method"))).count());
+        assertFalse(calls.stream().anyMatch(call -> call.optString("method").startsWith("turn/")));
+    }
+
+    @Test public void reconnectPreservesLocalHistoryWhenItsNativeRolloutIsMissing() throws Exception {
+        String local = reopenWithMissingRollout(true, -32600, "remote-live");
+        ExecutionException error = assertThrows(ExecutionException.class, () -> call("live.start", args("recovered")));
+        assertTrue(error.getCause().getMessage().contains("새 대화"));
+        JSONObject state = call("state", obj());
+        assertEquals(local, state.getString("threadId"));
+        assertEquals("Keep this message", state.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("", state.getJSONObject("live").getString("key"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+    }
+
+    @Test public void liveFirstRestoresLegacyImagesBeforeTheLoadedThreadIsReused() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        teardown();
+        var stateFile = new File(context.getFilesDir(), "sessions.json").toPath();
+        dev.mobilecodex.app.core.Utf8Files.write(stateFile, array(obj("id", "legacy-remote", "title", "Legacy chat",
+            "workspace", "", "workspaceKey", "", "model", "selected-model", "imageHistoryVersion", 0,
+            "messages", array(obj("id", "old-message", "role", "user", "text", "Keep this message")))).toString());
+        engine = new Engine(context);
+        field("account", obj("type", "chatgpt"));
+
+        var image = android.graphics.Bitmap.createBitmap(3, 2, android.graphics.Bitmap.Config.ARGB_8888);
+        var png = new java.io.ByteArrayOutputStream();
+        assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png));
+        image.recycle();
+        String data = android.util.Base64.encodeToString(png.toByteArray(), android.util.Base64.NO_WRAP);
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/read" -> {
+                    assertEquals("legacy-remote", params.getString("threadId"));
+                    assertTrue(params.getBoolean("includeTurns"));
+                    yield obj("thread", obj("turns", array(obj("id", "old-turn", "items", array(
+                        obj("id", "old-image", "type", "imageGeneration", "status", "completed", "result", data))))));
+                }
+                case "thread/resume", "thread/realtime/start", "thread/realtime/stop" -> {
+                    assertEquals("legacy-remote", params.getString("threadId"));
+                    yield obj();
+                }
+                case "turn/start" -> {
+                    assertEquals("legacy-remote", params.getString("threadId"));
+                    yield obj("turn", obj("id", "next-turn"));
+                }
+                default -> throw new AssertionError(method);
+            };
+        });
+
+        call("chat.resume", obj("id", "legacy-remote"));
+        assertTrue(calls.isEmpty());
+        assertEquals("legacy-remote", call("live.start", args("legacy")).getString("threadId"));
+        assertEquals(List.of("thread/realtime/listVoices", "thread/resume", "thread/read", "thread/realtime/start"),
+            calls.stream().map(entry -> entry.optString("method")).toList());
+        JSONObject restored = call("state", obj());
+        assertEquals("legacy-remote", restored.getString("threadId"));
+        assertEquals("Keep this message", restored.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals(1, restored.getJSONArray("messages").getJSONObject(1).getJSONArray("images").length());
+        JSONObject persisted = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(stateFile)).getJSONObject(0);
+        assertEquals(1, persisted.getInt("imageHistoryVersion"));
+        assertEquals(2, persisted.getJSONArray("messages").length());
+
+        call("live.stop", obj("key", "legacy"));
+        calls.clear();
+        call("chat.send", obj("text", "Continue", "model", "selected-model"));
+        assertEquals(List.of("turn/start"), calls.stream().map(entry -> entry.optString("method")).toList());
+    }
+
+    @Test public void reconnectDoesNotReplaceTheThreadForAnotherIdOrRpcCode() throws Exception {
+        reopenWithMissingRollout(false, -32603, "remote-live");
+        fails("live.start", args("different-code"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+        // Keep the same local session and substitute just the server error.
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> throw new DiagnosticFailure.RpcFailure(
+                    "no rollout found for thread id another-thread", obj("code", -32600));
+                default -> throw new AssertionError("Unexpected RPC: " + method);
+            };
+        });
+        fails("live.start", args("different-id"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+    }
+
+    @Test public void reconnectDoesNotReplaceAnEmptyThreadWhileAccountsAreSwitching() throws Exception {
+        reopenWithMissingRollout(false, -32600, "remote-live");
+        field("stagedSwitchKey", "another-account");
+        fails("live.start", args("wrong-account-scope"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+    }
+
     @Test public void removingAnOptedInLinuxInstallationRestoresBundledLive() throws Exception {
         var context = RuntimeEnvironment.getApplication();
         var marker = context.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready");

@@ -607,7 +607,9 @@ public final class Engine {
         JSONObject params = threadStartParams(model);
         params.put("config", config);
         params.put("serviceTier", args.optBoolean("fastMode") ? fastServiceTier(model) : "default");
-        if (active == null || activeCodexThreadId().isBlank()) {
+        String previousRemote = activeCodexThreadId();
+        JSONObject resumed = previousRemote.isBlank() ? null : resumeLiveThread(previousRemote, params);
+        if (resumed == null) {
             JSONObject started = call("thread/start", params);
             if (processRelease != null) requireLinuxLiveSettings(started, model);
             String remote = started.getJSONObject("thread").getString("id");
@@ -620,10 +622,8 @@ public final class Engine {
             }
             active.put("codexThreadId", remote); serverThreadId = remote;
         } else {
-            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
-            params.remove("dynamicTools"); params.put("threadId", activeCodexThreadId()).put("excludeTurns", true);
-            JSONObject resumed = call("thread/resume", params);
-            serverThreadId = activeCodexThreadId();
+            serverThreadId = previousRemote;
+            restoreImageHistory();
             if (processRelease != null) updateLinuxLiveSettings(model, args.optString("effort"), params.getString("serviceTier"), resumed);
         }
         active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
@@ -639,6 +639,30 @@ public final class Engine {
         if (clientReadsResults) request.put("realtimeStartInstructions", "Your completed answer will be read aloud. For tool or device requests, base it on the actual completed tool result. If a check failed, state what failed without guessing the result. Keep the answer concise and preserve exact values.");
         try { call("thread/realtime/start", request); publish(); return obj("key", key, "threadId", threadId); }
         catch (Exception error) { stopLive(); throw error; }
+    }
+    /** A null result allows one fresh thread for an empty local chat whose rollout never materialized. */
+    private JSONObject resumeLiveThread(String remote, JSONObject startParams) throws Exception {
+        if (!active.optString("workspaceKey").equals(documents.key()))
+            throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
+        JSONObject resumeParams = new JSONObject(startParams.toString());
+        resumeParams.remove("dynamicTools");
+        resumeParams.put("threadId", remote).put("excludeTurns", true);
+        try {
+            return call("thread/resume", resumeParams);
+        } catch (Exception failure) {
+            Throwable cause = unwrap(failure);
+            if (!(cause instanceof DiagnosticFailure.RpcFailure rpcFailure) || !rpcFailure.hasCode(-32600)
+                    || !("no rollout found for thread id " + remote).equals(rpcFailure.getMessage()))
+                throw failure;
+            // An absent rollout alone does not make a saved chat disposable.
+            JSONArray messages = active.optJSONArray("messages");
+            if (messages != null && messages.length() == 0 && queuedChats(active).length() == 0
+                    && !active.optBoolean("deletionPending") && !active.optBoolean("approvalPending")
+                    && active.optString("turnDiff").isBlank() && !loginInProgress && stagedSwitchKey.isBlank()
+                    && !accountProfiles.hasPendingAddLogin() && processHome.equals(codexHome.root()))
+                return null;
+            throw new IOException(t("이 대화를 Live에서 다시 열 수 없습니다. 대화 기록은 그대로 두고 새 대화에서 Live를 시작해 주세요."), cause);
+        }
     }
     private String linuxLiveSandboxType() {
         return switch (permissionMode) {
@@ -1156,7 +1180,8 @@ public final class Engine {
     }
     private void startVoiceEngine() throws Exception {
         voiceStartup = true;
-        try { start(); } finally { voiceStartup = false; }
+        // Voice catalog loading only needs the engine. Live owns resuming the selected chat.
+        try { start(false); } finally { voiceStartup = false; }
     }
 
     private void start() throws Exception {
