@@ -860,7 +860,8 @@ public final class Engine {
     private void refreshSignedHostChallenge() throws IOException {
         if (signedHostAuthorization == null) return;
         requireDelegationUnlockedSurface();
-        if (signedHostChallengeDeadline > System.currentTimeMillis() + DELEGATION_POLL_MS) return;
+        // A published challenge remains valid until its advertised deadline or consumption.
+        if (signedHostChallengeDeadline > System.currentTimeMillis()) return;
         var challenge = signedHostAuthorization.issueChallenge();
         try {
             delegation.publishChallenge(challenge);
