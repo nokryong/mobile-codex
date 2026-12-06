@@ -1666,6 +1666,29 @@
     await call('phone.stop');
     state.phone = {...state.phone, enabled:false, status:t('휴대폰 제어 꺼짐')}; renderPhone();
   }
+  // Debug-build ADB task intake. Release builds report supported:false and never show the card.
+  function renderDelegation() {
+    const delegation = state.delegation || {};
+    $('delegation-card').hidden = !delegation.supported;
+    if (!delegation.supported) return;
+    $('delegation-status').textContent = delegation.enabled ? (delegation.busy ? t('작업 수신 켜짐 · 작업 실행 중') : t('작업 수신 켜짐 · 대기 중')) : t('꺼짐');
+    $('delegation-enable').hidden = !!delegation.enabled;
+    $('delegation-disable').hidden = !delegation.enabled;
+    $('delegation-full-control').checked = delegation.signedFullControlAllowed === true;
+  }
+  async function enableDelegation() {
+    const result = await call('ui.delegationEnable');
+    if (!result.cancelled) { state.delegation = result; renderDelegation(); }
+  }
+  async function disableDelegation() {
+    state.delegation = await call('delegation.disable'); renderDelegation();
+  }
+  async function setDelegationFullControl() {
+    const enabled = $('delegation-full-control').checked;
+    renderDelegation();
+    const result = await call('ui.delegationFullControl', {enabled});
+    if (!result.cancelled) { state.delegation = result; renderDelegation(); }
+  }
   function accountNeedsLogin() { return state.authState ? state.authState === 'signed_out' : !!state.ready && !C.isLoggedIn(state.account); }
   function render(next) {
     const previousAccountScope = accountScope(state.account), nextAccountScope = accountScope(next.account);
@@ -1710,6 +1733,7 @@
     renderDevtools();
     renderLinux();
     renderPhone();
+    renderDelegation();
     if (changesScope !== reviewScope()) { changesGeneration++; changesScope = reviewScope(); selectedChange = null; resetHunks(); $('change-preview').hidden = true; $('change-restore').disabled = true; $('changes-list').replaceChildren(); if ($('changes-dialog').open) $('changes-status').textContent = t('대화 또는 프로젝트가 바뀌었습니다. 새로고침해 주세요.'); }
     $('changes-turn-diff').textContent = state.turnDiff || t('이 대화에 기록된 작업 diff가 없습니다.');
     if (selectedChange) $('change-restore').disabled = restoringChange || hunkApplying || !selectedChange.data.canRestore || projectWorkBusy() || state.permissions === 'read-only';
@@ -2882,6 +2906,8 @@
   on('devtools-check', checkDevtools);
   on('floating-chat', () => call('ui.floatingChat')); on('phone-settings', () => call('ui.phoneSettings')); on('phone-enable', enablePhone);
   on('phone-disable', stopPhone); on('phone-stop-banner', stopPhone);
+  on('delegation-full-control', setDelegationFullControl, 'change');
+  on('delegation-enable', enableDelegation); on('delegation-disable', disableDelegation);
   ['edit-config', 'tools-config'].forEach(id => on(id, config)); on('config-save', async () => { await call('config.save', {content: $('config-editor').value}); configOriginal = $('config-editor').value; await call('runtime.start'); close('config-dialog'); toast(t('설정을 적용했습니다.')); });
   function terminalControls() {
     const running = terminalState.running, input = $('terminal-command');

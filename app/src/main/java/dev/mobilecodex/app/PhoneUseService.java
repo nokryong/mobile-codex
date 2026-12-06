@@ -66,19 +66,67 @@ public final class PhoneUseService extends AccessibilityService {
         service.showStopButton();
         service.invalidate(); service.gate.enable(); service.changed();
     }
+    /** A signed turn's temporary grant, tied to this service instance and its consent generation. */
+    static final class SignedGrant implements AutoCloseable {
+        private final PhoneUseService service;
+        private final long generation;
+
+        private SignedGrant(PhoneUseService service, long generation) {
+            this.service = service;
+            this.generation = generation;
+        }
+
+        @Override public void close() {
+            if (service.gate.stopIfCurrent(generation)) service.finishStop(false);
+        }
+    }
+
+    static SignedGrant enableForSignedTurn() throws Exception {
+        PhoneUseService service = instance;
+        if (service == null) throw new IOException(t("Android 접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 켜 주세요."));
+        if (Looper.myLooper() == Looper.getMainLooper()) throw new IllegalStateException("Worker thread required");
+        long expected = service.gate.generation();
+        CompletableFuture<SignedGrant> result = new CompletableFuture<>();
+        if (!service.main.post(() -> {
+            try {
+                if (result.isDone() || instance != service) throw new IOException("Phone control service changed");
+                service.requireUnlocked();
+                service.showStopButton();
+                service.invalidate();
+                SignedGrant grant = new SignedGrant(service, service.gate.enableIfCurrent(expected));
+                if (!result.complete(grant)) grant.close();
+            } catch (Exception error) {
+                if (!service.gate.enabled()) service.removeStopButton();
+                result.completeExceptionally(error);
+            }
+        })) throw new IOException("Phone control service is unavailable");
+        try {
+            return result.get(3, TimeUnit.SECONDS);
+        } catch (TimeoutException | InterruptedException error) {
+            result.whenComplete((grant, failure) -> { if (grant != null) grant.close(); });
+            result.cancel(false);
+            throw error;
+        }
+    }
+
     /** Revocation is synchronous even if Engine's serial I/O queue is occupied. */
     static void stopControl() {
         PhoneUseService service = instance;
         if (service == null) return;
         service.gate.stop();
-        for (CompletableFuture<JSONObject> future : service.pending)
+        service.finishStop(true);
+    }
+
+    private void finishStop(boolean reportRevocation) {
+        for (CompletableFuture<JSONObject> future : pending)
             future.completeExceptionally(new IOException(t("휴대폰 제어가 중지되었습니다.")));
         Runnable cleanup = () -> {
-            // A delayed cleanup from an earlier stop must not remove a newly enabled stop button.
-            if (service.gate.enabled()) return;
-            service.invalidate(); service.removeStopButton(); service.changed();
+            if (gate.enabled()) return;
+            invalidate();
+            removeStopButton();
+            if (reportRevocation) changed();
         };
-        if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else service.main.post(cleanup);
+        if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else main.post(cleanup);
     }
     @Override protected void onServiceConnected() { instance = this; gate.stop(); changed(); }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {

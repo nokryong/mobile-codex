@@ -790,6 +790,57 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
+                if (action.equals("ui.delegationFullControl")) {
+                    boolean requested = args.optBoolean("enabled");
+                    runOnUiThread(() -> {
+                        if (!requested) {
+                            engine.setSignedFullControlFromUi(false, (result, error) -> respond(id, result, error));
+                            return;
+                        }
+                        new AlertDialog.Builder(MainActivity.this).setTitle(t("페어링된 호스트의 전체 제어"))
+                            .setMessage(t("이 세션에서 페어링된 호스트가 전체 제어를 요청할 수 있습니다. 휴대폰에서 언제든 끌 수 있습니다."))
+                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) ->
+                                engine.setSignedFullControlFromUi(true, (result, error) -> respond(id, result, error)))
+                            .setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
+                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
+                    });
+                    return;
+                }
+                if (action.equals("ui.delegationEnable")) {
+                    // Native consent only, like phone control: packaged web content cannot arm the intake by itself.
+                    runOnUiThread(() -> {
+                        if (!engine.isDelegationSupported()) {
+                            respond(id, null, new IllegalStateException(t("ADB 작업 수신은 디버그 빌드에서만 사용할 수 있습니다."))); return;
+                        }
+                        new AlertDialog.Builder(MainActivity.this).setTitle(t("ADB 작업 수신 켜기"))
+                            .setMessage(t("연결된 ADB 컨트롤러가 이 앱의 전용 폴더에 넣은 작업을 새 대화로 실행합니다. 작업은 선택한 기본 모델과 현재 승인·권한 설정으로 실행되며 결과 영수증에는 상태와 식별자만 기록됩니다. 휴대폰 제어 동의는 별도입니다. 실행 엔진을 중지하거나 연결이 끊기면 자동으로 꺼집니다."))
+                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) -> engine.enableDelegationFromUi((result, error) -> respond(id, result, error)))
+                            .setNeutralButton(t("개발 호스트 등록"), (dialog, which) -> {
+                                android.widget.EditText publicKey = new android.widget.EditText(MainActivity.this);
+                                publicKey.setSingleLine(true);
+                                publicKey.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(256) });
+                                publicKey.setHint(t("P-256 공개 키 (Base64)"));
+                                new AlertDialog.Builder(MainActivity.this).setTitle(t("개발 호스트 등록"))
+                                    .setMessage(t("이 호스트의 공개 키만 입력하세요. 개인 키는 호스트에 보관하세요."))
+                                    .setView(publicKey)
+                                    .setPositiveButton(t("계속"), (entry, next) -> {
+                                        try {
+                                            var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(publicKey.getText().toString());
+                                            new AlertDialog.Builder(MainActivity.this).setTitle(t("개발 호스트 확인"))
+                                                .setMessage(t("이 키의 서명으로 승인 없이 휴대폰을 제어하는 개발 작업을 요청할 수 있습니다. 호스트에서 표시된 지문과 일치하는지 확인하세요.") + "\n\n" + host.fingerprint())
+                                                .setPositiveButton(t("등록"), (confirm, selected) -> engine.enrollSignedHostFromUi(host, (result, error) -> respond(id, result, error)))
+                                                .setNegativeButton(t("취소"), (confirm, selected) -> respond(id, obj("cancelled", true), null))
+                                                .setOnCancelListener(confirm -> respond(id, obj("cancelled", true), null)).show();
+                                        } catch (Exception invalid) { respond(id, null, new java.io.IOException(t("올바른 P-256 공개 키를 입력하세요."))); }
+                                    })
+                                    .setNeutralButton(t("등록 해제"), (entry, next) -> engine.revokeSignedHostFromUi((result, error) -> respond(id, result, error)))
+                                    .setNegativeButton(t("취소"), (entry, next) -> respond(id, obj("cancelled", true), null))
+                                    .setOnCancelListener(entry -> respond(id, obj("cancelled", true), null)).show();
+                            })
+                            .setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
+                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
+                    }); return;
+                }
                 if (action.equals("ui.locale")) {
                     AppLanguage.set(MainActivity.this, args.optString("language", "system")); event("updates.changed", updates.snapshot()); respond(id, AppLanguage.snapshot(MainActivity.this), null); return;
                 }
