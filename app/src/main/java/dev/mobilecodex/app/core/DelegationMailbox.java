@@ -46,7 +46,8 @@ public final class DelegationMailbox {
     private static final int MAX_PROOF_BYTES = 1024;
     private static final int MAX_PROOF_TEXT = 4 * ((MAX_PROOF_BYTES + 2) / 3);
 
-    public record SignedMode(boolean fullPhoneControl, byte[] proof) {
+    /** A signed paired-host task. Its {@code fullPhoneControl} field is always {@code false}. */
+    public record SignedMode(byte[] proof) {
         public SignedMode { proof = proof.clone(); }
         @Override public byte[] proof() { return proof.clone(); }
     }
@@ -167,6 +168,7 @@ public final class DelegationMailbox {
     private static SignedMode parseSignedMode(JSONObject request) throws Rejected {
         if (!(request.opt("fullPhoneControl") instanceof Boolean flag))
             throw new Rejected("invalid_phone_control_flag", "fullPhoneControl must be a Boolean");
+        if (flag) throw new Rejected("phone_control_unavailable", "Paired hosts cannot request phone control");
         if (!(request.opt("proof") instanceof String encoded) || encoded.isEmpty() || encoded.length() > MAX_PROOF_TEXT)
             throw new Rejected("invalid_proof", "Signed proof is missing or oversized");
         byte[] decoded;
@@ -174,7 +176,7 @@ public final class DelegationMailbox {
         catch (IllegalArgumentException e) { throw new Rejected("invalid_proof", "Signed proof is not valid Base64"); }
         if (decoded.length == 0 || decoded.length > MAX_PROOF_BYTES)
             throw new Rejected("invalid_proof", "Signed proof is missing or oversized");
-        return new SignedMode(flag, decoded);
+        return new SignedMode(decoded);
     }
 
     public void publishChallenge(Challenge challenge) throws IOException {

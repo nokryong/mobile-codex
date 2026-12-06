@@ -17,15 +17,12 @@ def sign_prompt(
     enrollment_id: str,
     challenge: bytes,
     prompt: str,
-    full_phone_control: bool,
     expiry_ms: int,
 ) -> bytes:
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", enrollment_id):
         raise ValueError("Invalid enrollment ID")
     if not isinstance(challenge, bytes) or len(challenge) != 32:
         raise ValueError("Challenge must contain 32 bytes")
-    if type(full_phone_control) is not bool:
-        raise TypeError("fullPhoneControl must be a Boolean")
     if type(expiry_ms) is not int or not 0 < expiry_ms < 1 << 63:
         raise ValueError("Invalid expiry")
     prompt_bytes = prompt.encode("utf-8")
@@ -34,7 +31,8 @@ def sign_prompt(
     digest = hashlib.sha256(prompt_bytes).digest()
     nonce = os.urandom(32)
     enrollment = enrollment_id.encode("ascii")
-    flag = int(full_phone_control)
+    # The handset accepts only fullPhoneControl=0 from a paired host.
+    flag = 0
     canonical = b"\n".join((
         str(VERSION).encode(), ACTION, enrollment, base64.b64encode(challenge),
         base64.b64encode(nonce), str(flag).encode(), base64.b64encode(digest),

@@ -1674,7 +1674,6 @@
     $('delegation-status').textContent = delegation.enabled ? (delegation.busy ? t('작업 수신 켜짐 · 작업 실행 중') : t('작업 수신 켜짐 · 대기 중')) : t('꺼짐');
     $('delegation-enable').hidden = !!delegation.enabled;
     $('delegation-disable').hidden = !delegation.enabled;
-    $('delegation-full-control').checked = delegation.signedFullControlAllowed === true;
   }
   async function enableDelegation() {
     const result = await call('ui.delegationEnable');
@@ -1682,12 +1681,6 @@
   }
   async function disableDelegation() {
     state.delegation = await call('delegation.disable'); renderDelegation();
-  }
-  async function setDelegationFullControl() {
-    const enabled = $('delegation-full-control').checked;
-    renderDelegation();
-    const result = await call('ui.delegationFullControl', {enabled});
-    if (!result.cancelled) { state.delegation = result; renderDelegation(); }
   }
   function accountNeedsLogin() { return state.authState ? state.authState === 'signed_out' : !!state.ready && !C.isLoggedIn(state.account); }
   function render(next) {
@@ -2906,7 +2899,6 @@
   on('devtools-check', checkDevtools);
   on('floating-chat', () => call('ui.floatingChat')); on('phone-settings', () => call('ui.phoneSettings')); on('phone-enable', enablePhone);
   on('phone-disable', stopPhone); on('phone-stop-banner', stopPhone);
-  on('delegation-full-control', setDelegationFullControl, 'change');
   on('delegation-enable', enableDelegation); on('delegation-disable', disableDelegation);
   ['edit-config', 'tools-config'].forEach(id => on(id, config)); on('config-save', async () => { await call('config.save', {content: $('config-editor').value}); configOriginal = $('config-editor').value; await call('runtime.start'); close('config-dialog'); toast(t('설정을 적용했습니다.')); });
   function terminalControls() {

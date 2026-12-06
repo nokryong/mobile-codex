@@ -10,7 +10,8 @@ import java.util.Objects;
  * ECDSA signature.
  *
  * <p>New fields bind a strict boolean {@code fullPhoneControl} flag and a
- * 32-byte SHA-256 prompt digest to the signed request.
+ * 32-byte SHA-256 prompt digest to the signed request. {@link HostTaskAuthorization}
+ * accepts only {@code fullPhoneControl=false}.
  */
 public record Proof(
         int protocolVersion,

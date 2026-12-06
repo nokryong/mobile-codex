@@ -31,7 +31,7 @@ public final class ToolCatalog {
         PhoneToolCatalog.append(out);
         return out;
     }
-    /** Delegated {@code fullPhoneControl=false} turns: identical file tools, zero phone tools. */
+    /** Paired-host turns: identical file tools, zero phone tools. */
     public static JSONArray allWithoutPhoneTools() {
         JSONArray all = all();
         JSONArray out = new JSONArray();

@@ -1503,29 +1503,6 @@ test('language switch preserves drafts, model content and editor values',async()
  d.getElementById('language').value='ko';d.getElementById('language').dispatchEvent(new w.Event('change'));await tick();await tick();
  assert.equal(d.getElementById('prompt').value,'기존 초안');assert.match(d.getElementById('settings').textContent,/설정/);
 });
-test('paired host full control requires a confirmed handset setting', async () => {
- const delegation = {supported:true, enabled:false, signedFullControlAllowed:false};
- let confirm = false;
- const {w, calls, snapshot} = setup({
-  'ui.delegationFullControl': ({args}) => {
-   if (args.enabled && !confirm) return {cancelled:true};
-   return {...delegation, signedFullControlAllowed:args.enabled};
-  }
- });
- await tick();
- w.mobileCodexEvent('state', {...snapshot, delegation});
- const toggle = w.document.getElementById('delegation-full-control');
- assert.equal(toggle.checked, false);
- toggle.click(); await tick();
- assert.equal(toggle.checked, false, 'cancelling native consent leaves the switch off');
- confirm = true;
- toggle.click(); await tick();
- assert.equal(toggle.checked, true);
- toggle.click(); await tick();
- assert.equal(toggle.checked, false);
- assert.deepEqual(calls.filter(c => c.action === 'ui.delegationFullControl').map(c => c.args.enabled), [true, true, false]);
-});
-
 test('system locale defaults to English outside Korean and catalog copies match',async()=>{
  const {w}=setup({}, {language:'system',systemLanguage:'ja-JP'});await tick();
  assert.equal(w.document.documentElement.lang,'en');assert.match(w.document.getElementById('prompt').placeholder,/Ask Codex/);

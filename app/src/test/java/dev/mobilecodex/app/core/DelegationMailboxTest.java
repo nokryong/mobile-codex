@@ -53,14 +53,28 @@ public class DelegationMailboxTest {
                 "fullPhoneControl", "true", "proof", "AQID");
         assertEquals("invalid_phone_control_flag", rejectCode(box, inbox(ID + ".json", signed.toString())));
         Files.delete(result(ID));
-        signed.put("fullPhoneControl", true).put("proof", "?");
+        signed.put("fullPhoneControl", false).put("proof", "?");
         assertEquals("invalid_proof", rejectCode(box, inbox(ID + ".json", signed.toString())));
         Files.delete(result(ID));
         signed.put("proof", "AQID");
         DelegationMailbox.Request request = box.claim(inbox(ID + ".json", signed.toString()));
-        assertTrue(request.signedMode().fullPhoneControl());
         assertArrayEquals(new byte[]{1, 2, 3}, request.signedMode().proof());
         assertEquals(now, request.createdAtMs());
+    }
+
+    @Test public void signedPhoneControlRequestIsRejectedAndConsumed() throws Exception {
+        DelegationMailbox box = mailbox();
+        JSONObject signed = obj("version", 2, "id", ID, "prompt", "Open Settings",
+                "fullPhoneControl", true, "proof", "AQID");
+        assertEquals("phone_control_unavailable", rejectCode(box, inbox(ID + ".json", signed.toString())));
+        JSONObject receipt = box.result(ID);
+        assertEquals("rejected", receipt.getString("status"));
+        assertEquals("phone_control_unavailable", receipt.getString("code"));
+        assertFalse(Files.exists(work(ID)));
+        // The id is spent: a downgraded resubmission under the same id never reaches dispatch.
+        signed.put("fullPhoneControl", false);
+        assertEquals("duplicate", rejectCode(box, inbox(ID + ".json", signed.toString())));
+        assertEquals("phone_control_unavailable", box.result(ID).getString("code"));
     }
 
     @Test public void publishesOnlyTheActiveChallengeAndItsHandsetDeadline() throws Exception {

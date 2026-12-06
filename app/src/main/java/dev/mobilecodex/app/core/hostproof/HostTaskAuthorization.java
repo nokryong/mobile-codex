@@ -43,19 +43,12 @@ public final class HostTaskAuthorization {
         deadline = 0;
     }
 
-    public synchronized boolean authorize(byte[] proofBytes, String prompt) throws ProofException {
-        return authorize(ProofParser.parse(proofBytes), prompt);
+    /** Accepts one signed task. A proof that requests phone control is never accepted. */
+    public synchronized void authorize(byte[] proofBytes, String prompt) throws ProofException {
+        authorize(ProofParser.parse(proofBytes), prompt);
     }
 
-    public synchronized boolean authorize(byte[] proofBytes, String prompt, boolean requestedFullControl)
-            throws ProofException {
-        Proof proof = ProofParser.parse(proofBytes);
-        if (proof.fullPhoneControl() != requestedFullControl)
-            throw new ProofException(ProofException.Kind.MALFORMED, "control mode mismatch");
-        return authorize(proof, prompt);
-    }
-
-    private boolean authorize(Proof proof, String prompt) throws ProofException {
+    private void authorize(Proof proof, String prompt) throws ProofException {
         if (challenge == null || clock.millis() >= deadline
                 || proof.expiryEpochMillis() > deadline
                 || !MessageDigest.isEqual(challenge, proof.challenge())) {
@@ -65,12 +58,13 @@ public final class HostTaskAuthorization {
                 || !MessageDigest.isEqual(promptHash(prompt), proof.promptDigest())) {
             throw new ProofException(ProofException.Kind.MALFORMED, "task binding mismatch");
         }
+        if (proof.fullPhoneControl())
+            throw new ProofException(ProofException.Kind.MALFORMED, "phone control unavailable to paired hosts");
         // The entire challenge is retired on acceptance. No live nonce ledger accumulates.
         ProofVerifier verifier = new ProofVerifier(hostKey, enrollmentId, new NonceStore(),
                 clock, VERSION, LIFETIME_MS);
-        boolean fullPhoneControl = verifier.verify(proof).fullPhoneControl();
+        verifier.verify(proof);
         revoke();
-        return fullPhoneControl;
     }
 
     private static byte[] promptHash(String prompt) {

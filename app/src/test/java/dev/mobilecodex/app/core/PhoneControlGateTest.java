@@ -15,20 +15,4 @@ public class PhoneControlGateTest {
         gate.enable(); assertThrows(IllegalStateException.class, () -> gate.check(queued));
         gate.check(gate.ticket());
     }
-    @Test public void stopWinsOverQueuedActivation() {
-        PhoneControlGate gate = new PhoneControlGate();
-        long beforePosting = gate.generation();
-        gate.stop();
-        assertThrows(IllegalStateException.class, () -> gate.enableIfCurrent(beforePosting));
-        assertFalse(gate.enabled());
-    }
-
-    @Test public void oldTaskCleanupCannotStopNewConsent() {
-        PhoneControlGate gate = new PhoneControlGate();
-        long first = gate.enableIfCurrent(gate.generation());
-        gate.enable();
-        assertFalse(gate.stopIfCurrent(first));
-        assertTrue(gate.stopIfCurrent(gate.ticket()));
-        assertFalse(gate.enabled());
-    }
 }

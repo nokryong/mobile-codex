@@ -30,35 +30,48 @@ public class DelegatedTurnPolicyTest {
         for (String phone : PhoneToolCatalog.NAMES) assertFalse("false mode must withhold " + phone, scoped.contains(phone));
     }
 
-    @Test public void falsePolicyWithholdsToolsAndKeepsNormalApproval() {
-        DelegatedTurnPolicy policy = DelegatedTurnPolicy.ownerApproved(false, "local-1", "turn-1");
+    @Test public void pairedHostTurnWithholdsPhoneToolsAndKeepsNormalApproval() {
+        DelegatedTurnPolicy policy = DelegatedTurnPolicy.pairedHost("local-1", "turn-1");
         for (String phone : PhoneToolCatalog.NAMES) assertTrue(toolNames(policy.dynamicTools()).toString(), !toolNames(policy.dynamicTools()).contains(phone));
         assertTrue(toolNames(policy.dynamicTools()).containsAll(ToolCatalog.READ));
+        assertTrue(toolNames(policy.dynamicTools()).containsAll(ToolCatalog.WRITE));
         assertEquals("on-request", policy.approvalPolicy("on-request"));
         assertEquals("ask-review", policy.approvalPolicy("ask-review"));
     }
 
-    @Test public void allowAllIsScopedToTrueOnly() {
-        assertEquals("never", DelegatedTurnPolicy.ownerApproved(true, "local-1", "turn-1").approvalPolicy("on-request"));
-        assertEquals("never", DelegatedTurnPolicy.ownerApproved(true, "local-1", "turn-1").approvalPolicy("never"));
-        assertEquals("on-request", DelegatedTurnPolicy.ownerApproved(false, "local-1", "turn-1").approvalPolicy("on-request"));
-        assertEquals("never", DelegatedTurnPolicy.ownerApproved(false, "local-1", "turn-1").approvalPolicy("never"));
-        assertTrue(toolNames(DelegatedTurnPolicy.ownerApproved(true, "local-1", "turn-1").dynamicTools())
-            .containsAll(PhoneToolCatalog.NAMES));
+    @Test public void pairedHostTurnNeverEscalatesToAllowAll() {
+        // Only the phone owner's own Allow All setting yields "never"; the paired host cannot.
+        DelegatedTurnPolicy policy = DelegatedTurnPolicy.pairedHost("local-1", "turn-1");
+        assertEquals("on-request", policy.approvalPolicy("on-request"));
+        assertEquals("never", policy.approvalPolicy("never"));
+        for (String phone : PhoneToolCatalog.NAMES) assertFalse(policy.allowsPhoneTool(phone));
     }
 
-    @Test public void falseModeNeverRunsPhoneCallbacks() throws Exception {
-        DelegatedTurnPolicy policy = DelegatedTurnPolicy.ownerApproved(false, "local-1", "turn-1");
+    @Test public void pairedHostTurnNeverRunsPhoneCallbacksEvenForItsOwnTurn() throws Exception {
+        DelegatedTurnPolicy policy = DelegatedTurnPolicy.pairedHost("local-1", "turn-1");
         for (String phone : PhoneToolCatalog.NAMES) {
-            assertFalse(policy.allowsPhoneTool(phone));
-            try {
-                DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-1", "turn-1", phone);
-                fail("false mode must reject " + phone);
-            } catch (java.io.IOException expected) { }
+            for (boolean delegatedSession : new boolean[] {true, false}) {
+                try {
+                    DelegatedTurnPolicy.checkPhoneToolForTurn(policy, delegatedSession, "local-1", "turn-1", phone);
+                    fail("paired-host turn must reject " + phone);
+                } catch (java.io.IOException expected) { }
+            }
         }
-        // File tools are unaffected by the delegated flag.
+        // File tools are unaffected.
         assertTrue(policy.allowsPhoneTool("mobile_read"));
         DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-1", "turn-1", "mobile_read");
+    }
+
+    @Test public void livePairedHostTurnBlocksPhoneCallbacksFromAnyThread() {
+        // While a paired-host task owns the engine, no callback, including one from another chat, reaches PhoneUseService.
+        DelegatedTurnPolicy policy = DelegatedTurnPolicy.pairedHost("local-1", "turn-1");
+        String[][] callers = {{"local-1", "turn-2"}, {"local-2", "turn-1"}, {"", "turn-1"}, {"local-1", ""}, {"other", "other"}};
+        for (String[] caller : callers) {
+            try {
+                DelegatedTurnPolicy.checkPhoneToolForTurn(policy, false, caller[0], caller[1], "mobile_phone_action");
+                fail("callback from " + caller[0] + "/" + caller[1] + " must be rejected");
+            } catch (java.io.IOException expected) { }
+        }
     }
 
     @Test public void ordinaryChatsAreUnaffected() throws Exception {
@@ -69,22 +82,10 @@ public class DelegatedTurnPolicyTest {
         DelegatedTurnPolicy.checkPhoneToolForTurn(null, false, "", "", "mobile_phone_status");
     }
 
-    @Test public void wrongTurnAndWrongThreadAreRejected() {
-        DelegatedTurnPolicy policy = DelegatedTurnPolicy.ownerApproved(true, "local-1", "turn-1");
-        try { DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-1", "turn-2", "mobile_phone_status"); fail(); }
-        catch (java.io.IOException expected) { }
-        try { DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-2", "turn-1", "mobile_phone_status"); fail(); }
-        catch (java.io.IOException expected) { }
-        try { DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "", "turn-1", "mobile_phone_status"); fail(); }
-        catch (java.io.IOException expected) { }
-        try { DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-1", "", "mobile_phone_status"); fail(); }
-        catch (java.io.IOException expected) { }
-    }
-
-    @Test public void exactOwningTurnIsAuthorizedWhenTrue() throws Exception {
-        DelegatedTurnPolicy policy = DelegatedTurnPolicy.ownerApproved(true, "local-1", "turn-1");
-        DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-1", "turn-1", "mobile_phone_status");
-        DelegatedTurnPolicy.checkPhoneToolForTurn(policy, true, "local-1", "turn-1", "mobile_phone_action");
+    @Test public void pairedHostPolicyRequiresAnOwningThread() {
+        assertThrows(IllegalArgumentException.class, () -> DelegatedTurnPolicy.pairedHost("", "turn-1"));
+        assertThrows(IllegalArgumentException.class, () -> DelegatedTurnPolicy.pairedHost(null, "turn-1"));
+        assertThrows(IllegalArgumentException.class, () -> DelegatedTurnPolicy.pairedHost("local-1", null));
     }
 
     @Test public void restartRefusesStaleDelegatedCallbacks() {

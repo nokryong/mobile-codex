@@ -5,70 +5,51 @@ import org.json.JSONObject;
 import java.io.IOException;
 
 /**
- * Explicit owner-approved per-turn policy for issue #123.
+ * Per-turn policy for a signed paired-host task (issue #123).
  *
  * <p>Ordinary chats never construct this object: {@code null} means "existing
  * behavior" (full {@link ToolCatalog#all()} plus the configured approval
- * mapping). A delegated turn carries an explicit instance whose
- * {@code fullPhoneControl} flag was signed by the enrolled host key.
- * {@code true} requests the existing phone tools with the app-server Allow All
- * policy ({@code approvalPolicy=never}) for that turn only. {@code false}
- * withholds every {@link PhoneToolCatalog} tool and keeps the normal
- * approval mapping.
+ * mapping). A paired-host turn always withholds every {@link PhoneToolCatalog}
+ * tool and keeps the phone's configured approval mapping. A paired host cannot
+ * enable Phone Control or change approvals; unattended phone control is out of
+ * scope.
  *
- * <p>Phone callbacks are authorized only for the exact owning local thread
- * and app-server turn. Anything else — wrong thread, wrong turn, blank ids,
- * or a delegated session with no live policy (process restart) — is rejected
- * before {@code PhoneUseService} runs.
+ * <p>Phone callbacks are rejected for the owning turn, for any other turn, and
+ * for a delegated session with no live policy (process restart) before
+ * {@code PhoneUseService} runs.
  */
 public final class DelegatedTurnPolicy {
-    private final boolean fullPhoneControl;
     private final String owningLocalThread;
     private final String owningTurnId;
 
-    private DelegatedTurnPolicy(boolean fullPhoneControl, String owningLocalThread, String owningTurnId) {
-        this.fullPhoneControl = fullPhoneControl;
+    private DelegatedTurnPolicy(String owningLocalThread, String owningTurnId) {
         this.owningLocalThread = owningLocalThread;
         this.owningTurnId = owningTurnId;
     }
 
-    /** Owner-approved flag with the exact owning thread/turn the host signed. */
-    public static DelegatedTurnPolicy ownerApproved(boolean fullPhoneControl, String localThread, String turnId) {
+    /** Policy for the exact owning thread/turn of a signed paired-host task. */
+    public static DelegatedTurnPolicy pairedHost(String localThread, String turnId) {
         if (localThread == null || localThread.isBlank()) throw new IllegalArgumentException("owning thread is required");
         if (turnId == null) throw new IllegalArgumentException("owning turn is required");
-        return new DelegatedTurnPolicy(fullPhoneControl, localThread, turnId);
+        return new DelegatedTurnPolicy(localThread, turnId);
     }
 
-    public boolean fullPhoneControl() { return fullPhoneControl; }
     public String owningLocalThread() { return owningLocalThread; }
     public String owningTurnId() { return owningTurnId; }
 
-    /** Allow All ({@code never}) is scoped to {@code true} only; {@code false} keeps the configured mapping. */
+    /** The phone's configured approval mapping, unchanged. */
     public String approvalPolicy(String configuredApprovalPolicy) {
-        if (fullPhoneControl) return "never";
         return configuredApprovalPolicy;
     }
 
-    /** {@code true} turns expose the full catalog; {@code false} turns withhold every phone tool. */
+    /** File tools only; every phone tool is withheld. */
     public JSONArray dynamicTools() {
-        if (fullPhoneControl) return ToolCatalog.all();
         return ToolCatalog.allWithoutPhoneTools();
     }
 
-    /** File/infra tools are unaffected by this policy; only phone tools are gated. */
+    /** File/infra tools are unaffected by this policy; phone tools are never allowed. */
     public boolean allowsPhoneTool(String tool) {
-        if (!PhoneToolCatalog.NAMES.contains(tool)) return true;
-        return fullPhoneControl;
-    }
-
-    /** Exact owning thread/turn match; blank or mismatched ids are rejected. */
-    public void checkCallback(String callbackLocalThread, String callbackTurnId) throws IOException {
-        if (owningLocalThread.isBlank() || owningTurnId.isBlank()
-                || callbackLocalThread == null || callbackTurnId == null
-                || !owningLocalThread.equals(callbackLocalThread) || !owningTurnId.equals(callbackTurnId)) {
-            throw new IOException("Unexpected phone callback for this turn");
-        }
-        if (!fullPhoneControl) throw new IOException("Phone control is not authorized for this turn");
+        return !PhoneToolCatalog.NAMES.contains(tool);
     }
 
     /**
@@ -83,10 +64,7 @@ public final class DelegatedTurnPolicy {
     public static void checkPhoneToolForTurn(DelegatedTurnPolicy activePolicy, boolean sessionIsDelegated,
             String callbackLocalThread, String callbackTurnId, String tool) throws IOException {
         if (!PhoneToolCatalog.NAMES.contains(tool)) return;
-        if (activePolicy != null) {
-            activePolicy.checkCallback(callbackLocalThread, callbackTurnId);
-            return;
-        }
+        if (activePolicy != null) throw new IOException("Phone control is not available to paired-host tasks");
         // No live delegated turn: ordinary chats keep current behavior, but a
         // delegated session that survived a restart must never run phone tools.
         if (sessionIsDelegated) throw new IOException("Delegated turn is not active after restart");

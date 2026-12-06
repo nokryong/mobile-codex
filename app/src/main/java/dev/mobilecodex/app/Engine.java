@@ -247,8 +247,6 @@ public final class Engine {
     private DelegatedTask delegatedTask;
     /** Live per-turn authorization for the delegated turn; null means ordinary-chat behavior. */
     private DelegatedTurnPolicy delegatedPolicy;
-    private volatile PhoneUseService.SignedGrant signedPhoneGrant;
-    private volatile boolean signedFullControlAllowed;
     static final long DELEGATION_POLL_MS = 1500;
     /** A gate failure after claim. The id is consumed and the receipt names the gate. */
     private static final class DelegationGate extends IOException {
@@ -769,7 +767,7 @@ public final class Engine {
     }
     public void phoneStateChanged() {
         io.execute(() -> {
-            if ((delegationEnabled || signedPhoneGrant != null) && !delegationPhoneConsent())
+            if (delegationEnabled && !delegationPhoneConsent())
                 revokeDelegation("phone_control_revoked");
             publish();
         });
@@ -777,35 +775,10 @@ public final class Engine {
 
     // ---- Debug-build ADB task intake -------------------------------------------------------------
     private JSONObject delegationView() {
-        return obj("supported", delegation != null, "enabled", delegationEnabled, "busy", delegatedTask != null, "signedFullControlAllowed", signedFullControlAllowed,
+        return obj("supported", delegation != null, "enabled", delegationEnabled, "busy", delegatedTask != null,
             "root", delegation == null ? "" : delegation.root().getAbsolutePath(), "pollMs", DELEGATION_POLL_MS);
     }
     boolean isDelegationSupported() { return delegation != null; }
-    void setSignedFullControlFromUi(boolean allowed, Reply reply) {
-        if (!allowed) {
-            signedFullControlAllowed = false;
-            var grant = signedPhoneGrant;
-            if (grant != null) grant.close();
-        }
-        io.execute(() -> {
-            try {
-                if (delegation == null) throw new IllegalStateException("Debug host intake is unavailable.");
-                if (allowed) {
-                    requireDelegationUnlockedSurface();
-                    ensureEngineIdle();
-                }
-                signedFullControlAllowed = allowed;
-                if (!allowed) {
-                    clearSignedHostChallenge();
-                    if (delegatedPolicy != null && delegatedPolicy.fullPhoneControl())
-                        revokeDelegation("operator_disabled");
-                }
-                publish();
-                reply.complete(delegationView(), null);
-            } catch (Exception failure) { reply.complete(null, failure); }
-        });
-    }
-
     void enrollSignedHostFromUi(dev.mobilecodex.app.core.hostproof.HostEnrollment host, Reply reply) {
         io.execute(() -> {
             try {
@@ -869,10 +842,8 @@ public final class Engine {
     /** Revoked by the user, by runtime stop/disconnect, and implicitly by process restart. */
     private void disableDelegation() {
         delegationEnabled = false;
-        signedFullControlAllowed = false;
         clearSignedHostChallenge();
         signedHostAuthorization = null;
-        closeSignedPhoneGrant();
         if (delegationPoll != null) { delegationPoll.cancel(false); delegationPoll = null; }
     }
     private void clearSignedHostChallenge() {
@@ -984,11 +955,9 @@ public final class Engine {
             if (signed != null) {
                 if (signedHostAuthorization == null) throw new DelegationGate("host_not_enrolled", "");
                 try {
-                    boolean full = signedHostAuthorization.authorize(signed.proof(), request.prompt(), signed.fullPhoneControl());
+                    signedHostAuthorization.authorize(signed.proof(), request.prompt());
                     clearSignedHostChallenge();
-                    if (full && !signedFullControlAllowed)
-                        throw new DelegationGate("full_control_not_enabled_on_device", "");
-                    policy = DelegatedTurnPolicy.ownerApproved(full, request.id(), "");
+                    policy = DelegatedTurnPolicy.pairedHost(request.id(), "");
                 } catch (dev.mobilecodex.app.core.hostproof.ProofException invalid) {
                     throw new DelegationGate("host_proof_rejected", "");
                 }
@@ -998,10 +967,6 @@ public final class Engine {
             // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
             clearActive(); draftAgents = new JSONArray();
             long acceptedAt = System.currentTimeMillis();
-            if (policy != null && policy.fullPhoneControl()) {
-                if (!delegationPhoneConsent()) signedPhoneGrant = PhoneUseService.enableForSignedTurn();
-                if (!signedFullControlAllowed) throw new DelegationGate("full_control_not_enabled_on_device", "");
-            }
             send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy);
             String turn = runningTurns.getOrDefault(threadId, "");
             if (active != null) {
@@ -1013,18 +978,14 @@ public final class Engine {
             if (turn.isBlank()) {
                 // The runtime accepted the turn without a receipt we can correlate: never resubmit.
                 DelegationMailbox.set(receipt, "status", "uncertain"); DelegationMailbox.set(receipt, "code", "turn_receipt_missing");
-                closeSignedPhoneGrant();
                 delegation.publish(receipt); publish(); return;
             }
             DelegationMailbox.set(receipt, "turnId", turn); DelegationMailbox.set(receipt, "status", "running");
-            if (policy != null) delegatedPolicy = DelegatedTurnPolicy.ownerApproved(policy.fullPhoneControl(), threadId, turn);
+            if (policy != null) delegatedPolicy = DelegatedTurnPolicy.pairedHost(threadId, turn);
             delegatedTask = new DelegatedTask(request.id(), threadId, turn, model, request.createdAtMs(), acceptedAt);
             delegation.publish(receipt); publish();
         } catch (Exception failure) {
-            if (delegatedTask == null) {
-                if (request.signedMode() != null) serverThreadId = "";
-                closeSignedPhoneGrant();
-            }
+            if (delegatedTask == null && request.signedMode() != null) serverThreadId = "";
             Throwable cause = unwrap(failure);
             boolean ambiguous = cause instanceof TimeoutException;
             String code = cause instanceof DelegationGate gate ? gate.code : ambiguous ? "dispatch_timeout" : "dispatch_failed";
@@ -1035,13 +996,6 @@ public final class Engine {
             publish();
         }
     }
-    private void closeSignedPhoneGrant() {
-        if (signedPhoneGrant != null) {
-            signedPhoneGrant.close();
-            signedPhoneGrant = null;
-        }
-    }
-
     /** Exactly one terminal receipt per accepted id, written on the engine queue. */
     private void finishDelegatedTask(String status, String code, String reason, String turn) {
         DelegatedTask task = delegatedTask;
@@ -1050,7 +1004,6 @@ public final class Engine {
         // A regular follow-up must restore the normal app-server approval settings.
         if (delegatedPolicy != null) serverThreadId = "";
         delegatedPolicy = null;
-        closeSignedPhoneGrant();
         JSONObject receipt = delegation.receipt(task.id(), status, code, reason);
         DelegationMailbox.set(receipt, "threadId", task.local()); DelegationMailbox.set(receipt, "turnId", turn == null || turn.isBlank() ? task.turn() : turn);
         DelegationMailbox.set(receipt, "model", task.model()); DelegationMailbox.set(receipt, "createdAtMs", task.createdAtMs());
@@ -1896,9 +1849,8 @@ public final class Engine {
     }
     /**
      * Turn-scoped thread params for issue #123. A {@code null} policy preserves
-     * ordinary-chat behavior exactly. An explicit owner-approved policy withholds
-     * phone tools when {@code fullPhoneControl} is false and scopes Allow All
-     * ({@code approvalPolicy=never}) to {@code true} only.
+     * ordinary-chat behavior exactly. A paired-host policy withholds phone tools
+     * and keeps the configured approval mapping.
      */
     private JSONObject threadStartParams(String model, DelegatedTurnPolicy policy) throws Exception {
         model = resolvedModel(model);

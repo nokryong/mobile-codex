@@ -18,31 +18,23 @@ public final class HostTaskAuthorizationSmoke {
         byte[] promptHash = MessageDigest.getInstance("SHA-256").digest("smoke".getBytes(StandardCharsets.UTF_8));
 
         byte[] challenge = gate.issueChallenge().bytes();
-        Proof original = sign(trusted, challenge, nonce, promptHash, true, clock.millis() + 5000);
+        Proof original = sign(trusted, challenge, nonce, promptHash, false, clock.millis() + 5000);
         Proof altered = new Proof(1, "SUBMIT_TASK", "lab-single-device", challenge,
-                nonce, false, promptHash, original.expiryEpochMillis(), original.signature());
+                nonce, true, promptHash, original.expiryEpochMillis(), original.signature());
         reject(gate, ProofParser.encode(altered), "smoke");
         reject(gate, ProofParser.encode(original), "changed");
-        reject(gate, ProofParser.encode(sign(untrusted, challenge, nonce, promptHash, true, clock.millis() + 5000)), "smoke");
-        try {
-            gate.authorize(ProofParser.encode(original), "smoke", false);
-            throw new AssertionError("mismatched envelope flag accepted");
-        } catch (ProofException expected) {
-            if (expected.kind() != ProofException.Kind.MALFORMED) throw expected;
-        }
-        if (!gate.authorize(ProofParser.encode(original), "smoke", true)) throw new AssertionError("true flag lost");
+        reject(gate, ProofParser.encode(sign(untrusted, challenge, nonce, promptHash, false, clock.millis() + 5000)), "smoke");
+        reject(gate, ProofParser.encode(sign(trusted, challenge, nonce, promptHash, true, clock.millis() + 5000)), "smoke");
+        gate.authorize(ProofParser.encode(original), "smoke");
         reject(gate, ProofParser.encode(original), "smoke");
 
         challenge = gate.issueChallenge().bytes();
-        Proof passive = sign(trusted, challenge, nonce, promptHash, false, clock.millis() + 5000);
-        if (gate.authorize(ProofParser.encode(passive), "smoke")) throw new AssertionError("false flag elevated");
-        challenge = gate.issueChallenge().bytes();
-        Proof stopped = sign(trusted, challenge, nonce, promptHash, true, clock.millis() + 5000);
+        Proof stopped = sign(trusted, challenge, nonce, promptHash, false, clock.millis() + 5000);
         gate.revoke();
         reject(gate, ProofParser.encode(stopped), "smoke");
         gate.issueChallenge();
         reject(gate, ProofParser.encode(stopped), "smoke");
-        System.out.println("PASS: 9 Android verifier assertions");
+        System.out.println("PASS: 8 Android verifier assertions");
     }
 
     private static Proof sign(KeyPair pair, byte[] challenge, byte[] nonce, byte[] digest,

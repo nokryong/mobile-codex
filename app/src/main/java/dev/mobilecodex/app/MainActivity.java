@@ -790,22 +790,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
-                if (action.equals("ui.delegationFullControl")) {
-                    boolean requested = args.optBoolean("enabled");
-                    runOnUiThread(() -> {
-                        if (!requested) {
-                            engine.setSignedFullControlFromUi(false, (result, error) -> respond(id, result, error));
-                            return;
-                        }
-                        new AlertDialog.Builder(MainActivity.this).setTitle(t("페어링된 호스트의 전체 제어"))
-                            .setMessage(t("이 세션에서 페어링된 호스트가 전체 제어를 요청할 수 있습니다. 휴대폰에서 언제든 끌 수 있습니다."))
-                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) ->
-                                engine.setSignedFullControlFromUi(true, (result, error) -> respond(id, result, error)))
-                            .setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
-                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
-                    });
-                    return;
-                }
                 if (action.equals("ui.delegationEnable")) {
                     // Native consent only, like phone control: packaged web content cannot arm the intake by itself.
                     runOnUiThread(() -> {
@@ -827,7 +811,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                                         try {
                                             var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(publicKey.getText().toString());
                                             new AlertDialog.Builder(MainActivity.this).setTitle(t("개발 호스트 확인"))
-                                                .setMessage(t("이 키의 서명으로 승인 없이 휴대폰을 제어하는 개발 작업을 요청할 수 있습니다. 호스트에서 표시된 지문과 일치하는지 확인하세요.") + "\n\n" + host.fingerprint())
+                                                .setMessage(t("이 키의 서명으로 개발 작업을 요청할 수 있습니다. 작업은 휴대폰 제어 없이 이 휴대폰의 현재 승인 설정으로 실행됩니다. 호스트에서 표시된 지문과 일치하는지 확인하세요.") + "\n\n" + host.fingerprint())
                                                 .setPositiveButton(t("등록"), (confirm, selected) -> engine.enrollSignedHostFromUi(host, (result, error) -> respond(id, result, error)))
                                                 .setNegativeButton(t("취소"), (confirm, selected) -> respond(id, obj("cancelled", true), null))
                                                 .setOnCancelListener(confirm -> respond(id, obj("cancelled", true), null)).show();

@@ -71,11 +71,11 @@ def signed_request(args, prompt_text):
             fail("invalid handset challenge", 1)
         challenge = base64.b64decode(state["challenge"], validate=True)
         proof = sign_prompt(Path(args.host_key), state["enrollmentId"], challenge,
-                            prompt_text, args.full_phone_control, state["expiryMs"])
+                            prompt_text, state["expiryMs"])
     except (ValueError, TypeError, OSError, RuntimeError, subprocess.SubprocessError):
         fail("unable to prepare signed request", 1)
     return {"version": 2, "id": args.id, "prompt": prompt_text,
-            "fullPhoneControl": args.full_phone_control,
+            "fullPhoneControl": False,
             "proof": base64.b64encode(proof).decode("ascii")}
 
 
@@ -86,8 +86,6 @@ def main():
     ap.add_argument("--id", required=True, help="32 lowercase hex chars")
     ap.add_argument("--prompt-file")
     ap.add_argument("--host-key", help="path to the local key enrolled on the handset")
-    ap.add_argument("--full-phone-control", action=argparse.BooleanOptionalAction,
-                    default=None, help="explicit phone-control mode for a signed request")
     ap.add_argument("--status", action="store_true", help="read-only status check, no submit")
     args = ap.parse_args()
 
@@ -98,8 +96,6 @@ def main():
     if not HEX32.fullmatch(args.id):
         fail("invalid request id", 2)
 
-    if bool(args.host_key) != (args.full_phone_control is not None):
-        fail("--host-key requires an explicit phone-control choice and vice versa", 2)
     if args.status and (args.prompt_file or args.host_key):
         fail("--status and --prompt-file are mutually exclusive", 2)
     if args.status:

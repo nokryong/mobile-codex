@@ -69,26 +69,42 @@ class SignedRequestTests(unittest.TestCase):
 
     @mock.patch("bridge_host.sign_prompt", return_value=b"fixture-proof")
     @mock.patch("bridge_host.adb")
-    def test_signed_request_binds_device_expiry_and_explicit_false_flag(self, adb, sign):
+    def test_signed_request_binds_device_expiry_and_false_flag(self, adb, sign):
         state = {"enrollmentId": "phone", "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                  "expiryMs": 1796568843056}
         adb.side_effect = [
             subprocess.CompletedProcess([], 0, json.dumps(state).encode(), b""),
             subprocess.CompletedProcess([], 0, b"PUBLISHED", b""),
         ]
-        code, _, err = run_main(self.args() + ["--no-full-phone-control"])
+        code, _, err = run_main(self.args())
         self.assertEqual(code, 0, err)
         sign.assert_called_once_with(Path("/fixture/private.pem"), "phone", bytes(32),
-                                     "do the thing", False, state["expiryMs"])
+                                     "do the thing", state["expiryMs"])
         packet = json.loads(adb.call_args.kwargs["stdin"])
         self.assertEqual(packet["version"], 2)
         self.assertIs(packet["fullPhoneControl"], False)
         self.assertNotIn("createdAtMs", packet)
 
     @mock.patch("bridge_host.adb")
+    def test_phone_control_option_is_unavailable(self, adb):
+        adb.side_effect = AssertionError("must not reach adb")
+        for option in ("--full-phone-control", "--no-full-phone-control"):
+            code, _, _ = run_main(self.args() + [option])
+            self.assertEqual(code, 2)
+
+    @mock.patch("bridge_host.subprocess.run")
+    def test_signed_proof_always_encodes_false_flag(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, b"\x30" * 70, b"")
+        proof = tm.sign_prompt(Path("/fixture/private.pem"), "phone", bytes(32), "do the thing", 1796568843056)
+        flag_offset = 1 + (1 + len(b"SUBMIT_TASK")) + (1 + len(b"phone")) + (1 + 32) + (1 + 32)
+        self.assertEqual(proof[flag_offset], 0)
+        canonical = run.call_args.kwargs["input"].split(b"\n")
+        self.assertEqual(canonical[5], b"0")
+
+    @mock.patch("bridge_host.adb")
     def test_missing_challenge_does_not_publish_unsigned_fallback(self, adb):
         adb.return_value = subprocess.CompletedProcess([], 5, b"", b"")
-        code, _, err = run_main(self.args() + ["--full-phone-control"])
+        code, _, err = run_main(self.args())
         self.assertEqual(code, 1)
         self.assertIn("no current signing challenge", err)
         adb.assert_called_once()
