@@ -241,6 +241,8 @@ public final class Engine {
     /** Explicit per-process UI opt-in, independent of phone control. Never persisted. */
     private volatile boolean delegationEnabled;
     private ScheduledFuture<?> delegationPoll;
+    private dev.mobilecodex.app.core.hostproof.HostTaskAuthorization signedHostAuthorization;
+    private long signedHostChallengeDeadline;
     private record DelegatedTask(String id, String local, String turn, String model, long createdAtMs, long acceptedAtMs) {}
     private DelegatedTask delegatedTask;
     /** Live per-turn authorization for the delegated turn; null means ordinary-chat behavior. */
@@ -783,11 +785,14 @@ public final class Engine {
                 if (delegation == null) throw new IllegalStateException("Debug host intake is unavailable.");
                 requireDelegationUnlockedSurface();
                 ensureEngineIdle();
-                delegation.clearChallenge();
+                clearSignedHostChallenge();
+                signedHostAuthorization = null;
                 String enrollmentId = UUID.randomUUID().toString();
                 boolean saved = context.getSharedPreferences("debug_host_enrollment", 0).edit()
                         .putString("key", host.canonicalKey()).putString("id", enrollmentId).commit();
                 if (!saved) throw new IOException("Could not save host enrollment.");
+                signedHostAuthorization = new dev.mobilecodex.app.core.hostproof.HostTaskAuthorization(
+                        host.publicKey(), enrollmentId, java.time.Clock.systemUTC());
                 reply.complete(obj("enrolled", true, "fingerprint", host.fingerprint()), null);
             } catch (Exception error) { reply.complete(null, error); }
         });
@@ -798,7 +803,8 @@ public final class Engine {
             try {
                 if (delegation == null) throw new IllegalStateException("Debug host intake is unavailable.");
                 requireDelegationUnlockedSurface();
-                delegation.clearChallenge();
+                clearSignedHostChallenge();
+                signedHostAuthorization = null;
                 if (!context.getSharedPreferences("debug_host_enrollment", 0).edit().clear().commit())
                     throw new IOException("Could not remove host enrollment.");
                 reply.complete(obj("enrolled", false), null);
@@ -811,6 +817,15 @@ public final class Engine {
             try {
                 if (delegation == null) throw new IOException(t("ADB 작업 수신은 디버그 빌드에서만 사용할 수 있습니다."));
                 requireDelegationSurface();
+                var enrollment = context.getSharedPreferences("debug_host_enrollment", 0);
+                String key = enrollment.getString("key", "");
+                String id = enrollment.getString("id", "");
+                if (!key.isBlank() && !id.isBlank()) {
+                    var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(key);
+                    signedHostAuthorization = new dev.mobilecodex.app.core.hostproof.HostTaskAuthorization(
+                            host.publicKey(), id, java.time.Clock.systemUTC());
+                    signedHostChallengeDeadline = 0;
+                }
                 delegationEnabled = true;
                 if (delegationPoll == null) delegationPoll = approvalTimer.scheduleWithFixedDelay(
                     () -> { if (!io.isShutdown()) io.execute(this::scanDelegation); }, 0, DELEGATION_POLL_MS, TimeUnit.MILLISECONDS);
@@ -821,8 +836,32 @@ public final class Engine {
     /** Revoked by the user, by runtime stop/disconnect, and implicitly by process restart. */
     private void disableDelegation() {
         delegationEnabled = false;
+        clearSignedHostChallenge();
         if (delegationPoll != null) { delegationPoll.cancel(false); delegationPoll = null; }
     }
+    private void clearSignedHostChallenge() {
+        if (signedHostAuthorization != null) signedHostAuthorization.revoke();
+        signedHostChallengeDeadline = 0;
+        if (delegation != null) {
+            try { delegation.clearChallenge(); }
+            catch (IOException ignored) { /* A stale file cannot authorize an in-memory challenge. */ }
+        }
+    }
+
+    private void refreshSignedHostChallenge() throws IOException {
+        if (signedHostAuthorization == null) return;
+        requireDelegationUnlockedSurface();
+        if (signedHostChallengeDeadline > System.currentTimeMillis() + DELEGATION_POLL_MS) return;
+        var challenge = signedHostAuthorization.issueChallenge();
+        try {
+            delegation.publishChallenge(challenge);
+            signedHostChallengeDeadline = challenge.expiryMs();
+        } catch (IOException error) {
+            clearSignedHostChallenge();
+            throw error;
+        }
+    }
+
     private boolean delegationPhoneConsent() {
         return PhoneUseService.status(context).optBoolean("enabled");
     }
@@ -858,6 +897,8 @@ public final class Engine {
     /** Engine-queue scan: claim bounded inbox entries, dispatch at most one, receipt the rest. */
     private void scanDelegation() {
         if (delegation == null || !delegationEnabled) return;
+        try { refreshSignedHostChallenge(); }
+        catch (IOException unavailable) { clearSignedHostChallenge(); }
         List<java.nio.file.Path> pending;
         try { pending = delegation.pending(); } catch (IOException unreadable) { return; }
         for (java.nio.file.Path file : pending) {
@@ -884,10 +925,7 @@ public final class Engine {
         JSONObject receipt = delegation.receipt(request.id(), "rejected", "", "");
         DelegationMailbox.set(receipt, "createdAtMs", request.createdAtMs());
         try {
-            // Signed dispatch stays rejected until the lead wires enrollment.
-            // This slice only adds the turn-scoping policy and its checks; no fake success.
-            if (request.signedMode() != null)
-                throw new DelegationGate("signed_intake_not_enabled", "");
+            var signed = request.signedMode();
             if (!delegationEnabled) throw new DelegationGate("not_enabled", t("ADB 작업 수신이 꺼져 있습니다."));
             requireDelegationSurface();
             if (delegatedTask != null) throw new DelegationGate("busy", t("이전 ADB 작업이 아직 진행 중입니다."));
@@ -897,12 +935,23 @@ public final class Engine {
             // A runtime swap inside start() revokes the opt-in like any other restart; do not ride through it.
             if (!delegationEnabled) throw new DelegationGate("runtime_restarted", t("실행 엔진이 다시 시작되어 ADB 작업 수신이 꺼졌습니다. 설정에서 다시 켜 주세요."));
             requireDelegationSurface();
+            DelegatedTurnPolicy policy = null;
+            if (signed != null) {
+                if (signedHostAuthorization == null) throw new DelegationGate("host_not_enrolled", "");
+                try {
+                    boolean full = signedHostAuthorization.authorize(signed.proof(), request.prompt(), signed.fullPhoneControl());
+                    clearSignedHostChallenge();
+                    policy = DelegatedTurnPolicy.ownerApproved(full, request.id(), "");
+                } catch (dev.mobilecodex.app.core.hostproof.ProofException invalid) {
+                    throw new DelegationGate("host_proof_rejected", "");
+                }
+            }
             String model = delegationModel();
             DelegationMailbox.set(receipt, "model", model);
             // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
             clearActive(); draftAgents = new JSONArray();
             long acceptedAt = System.currentTimeMillis();
-            send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false);
+            send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy);
             String turn = runningTurns.getOrDefault(threadId, "");
             if (active != null) {
                 active.put("title", "[ADB] " + active.optString("title"));
@@ -916,6 +965,7 @@ public final class Engine {
                 delegation.publish(receipt); publish(); return;
             }
             DelegationMailbox.set(receipt, "turnId", turn); DelegationMailbox.set(receipt, "status", "running");
+            if (policy != null) delegatedPolicy = DelegatedTurnPolicy.ownerApproved(policy.fullPhoneControl(), threadId, turn);
             delegatedTask = new DelegatedTask(request.id(), threadId, turn, model, request.createdAtMs(), acceptedAt);
             delegation.publish(receipt); publish();
         } catch (Exception failure) {
@@ -2583,6 +2633,7 @@ public final class Engine {
         String targetLocal = candidate == null ? threadId : candidateLocalId;
         String targetRemote = candidateRemoteId.isBlank() ? activeCodexThreadId() : candidateRemoteId;
         JSONObject owner = candidate == null ? active : candidate;
+        if (policy != null) owner.put("signedHostTask", true);
         if (candidate != null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
         List<String> targets = AgentGroup.grouped(owner) ? AgentGroup.targets(text, owner) : List.of(AgentGroup.CODEX);
         JSONObject quotaPolicy=providerSettings.delegation();
