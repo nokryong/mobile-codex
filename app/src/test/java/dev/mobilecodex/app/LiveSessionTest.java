@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import android.app.Application;
+import dev.mobilecodex.app.core.DiagnosticFailure;
 import org.json.*;
 import org.junit.*;
 import org.junit.runner.RunWith;
@@ -65,6 +66,91 @@ public class LiveSessionTest {
         assertTrue(live.getString("prompt").contains("Korean"));
         assertTrue(thread.getJSONArray("dynamicTools").length()>0);
     }
+    private String reopenWithMissingRollout(boolean hasHistory, int errorCode, String reportedRemote) throws Exception {
+        String local = call("live.start", args("original")).getString("threadId");
+        if (hasHistory) call("live.text", obj("key", "original", "text", "Keep this message"));
+        call("live.stop", obj("key", "original"));
+        teardown();
+        engine = new Engine(RuntimeEnvironment.getApplication());
+        field("account", obj("type", "chatgpt"));
+        field("processRelease", new File("official-linux"));
+        call("chat.resume", obj("id", local));
+        calls.clear();
+        JSONObject settings = obj("model", "selected-model", "approvalPolicy", "on-request",
+            "approvalsReviewer", "auto_review", "sandbox", obj("type", "workspaceWrite", "networkAccess", false,
+                "writableRoots", array(), "excludeTmpdirEnvVar", false, "excludeSlashTmp", false));
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> {
+                    if ("remote-live".equals(params.optString("threadId")))
+                        throw new DiagnosticFailure.RpcFailure("no rollout found for thread id " + reportedRemote, obj("code", errorCode));
+                    assertEquals("replacement", params.getString("threadId"));
+                    yield settings;
+                }
+                case "thread/start" -> new JSONObject(settings.toString()).put("thread", obj("id", "replacement"));
+                case "thread/settings/update", "thread/realtime/start", "thread/realtime/stop" -> obj();
+                default -> throw new AssertionError("Unexpected RPC: " + method);
+            };
+        });
+        return local;
+    }
+
+    @Test public void reconnectReplacesOnlyAnEmptyMissingRolloutInTheSameChat() throws Exception {
+        String local = reopenWithMissingRollout(false, -32600, "remote-live");
+        call("live.voices", obj());
+        assertFalse(calls.stream().anyMatch(call -> "thread/resume".equals(call.optString("method"))));
+        assertEquals(local, call("live.start", args("recovered")).getString("threadId"));
+        assertEquals("selected-model", params("thread/start").getString("model"));
+        assertTrue(params("thread/start").has("dynamicTools"));
+        assertEquals("replacement", params("thread/realtime/start").getString("threadId"));
+        call("live.stop", obj("key", "recovered"));
+        assertEquals(local, call("live.start", args("reconnected")).getString("threadId"));
+        assertEquals("replacement", params("thread/resume").getString("threadId"));
+        JSONObject state = call("state", obj());
+        assertEquals("chatgpt", state.getJSONObject("account").getString("type"));
+        assertEquals(1, state.getJSONArray("sessions").length());
+        assertEquals(1, calls.stream().filter(call -> "thread/start".equals(call.optString("method"))).count());
+        assertFalse(calls.stream().anyMatch(call -> call.optString("method").startsWith("turn/")));
+    }
+
+    @Test public void reconnectPreservesLocalHistoryWhenItsNativeRolloutIsMissing() throws Exception {
+        String local = reopenWithMissingRollout(true, -32600, "remote-live");
+        ExecutionException error = assertThrows(ExecutionException.class, () -> call("live.start", args("recovered")));
+        assertTrue(error.getCause().getMessage().contains("새 대화"));
+        JSONObject state = call("state", obj());
+        assertEquals(local, state.getString("threadId"));
+        assertEquals("Keep this message", state.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("", state.getJSONObject("live").getString("key"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+    }
+
+    @Test public void reconnectDoesNotReplaceTheThreadForAnotherIdOrRpcCode() throws Exception {
+        reopenWithMissingRollout(false, -32603, "remote-live");
+        fails("live.start", args("different-code"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+        // Keep the same local session and substitute just the server error.
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/resume" -> throw new DiagnosticFailure.RpcFailure(
+                    "no rollout found for thread id another-thread", obj("code", -32600));
+                default -> throw new AssertionError("Unexpected RPC: " + method);
+            };
+        });
+        fails("live.start", args("different-id"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+    }
+
+    @Test public void reconnectDoesNotReplaceAnEmptyThreadWhileAccountsAreSwitching() throws Exception {
+        reopenWithMissingRollout(false, -32600, "remote-live");
+        field("stagedSwitchKey", "another-account");
+        fails("live.start", args("wrong-account-scope"));
+        assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
+    }
+
     @Test public void removingAnOptedInLinuxInstallationRestoresBundledLive() throws Exception {
         var context = RuntimeEnvironment.getApplication();
         var marker = context.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready");
