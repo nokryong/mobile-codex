@@ -126,6 +126,62 @@ public class LiveSessionTest {
         assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
     }
 
+    @Test public void liveFirstRestoresLegacyImagesBeforeTheLoadedThreadIsReused() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        teardown();
+        var stateFile = new File(context.getFilesDir(), "sessions.json").toPath();
+        dev.mobilecodex.app.core.Utf8Files.write(stateFile, array(obj("id", "legacy-remote", "title", "Legacy chat",
+            "workspace", "", "workspaceKey", "", "model", "selected-model", "imageHistoryVersion", 0,
+            "messages", array(obj("id", "old-message", "role", "user", "text", "Keep this message")))).toString());
+        engine = new Engine(context);
+        field("account", obj("type", "chatgpt"));
+
+        var image = android.graphics.Bitmap.createBitmap(3, 2, android.graphics.Bitmap.Config.ARGB_8888);
+        var png = new java.io.ByteArrayOutputStream();
+        assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png));
+        image.recycle();
+        String data = android.util.Base64.encodeToString(png.toByteArray(), android.util.Base64.NO_WRAP);
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/realtime/listVoices" -> obj("voices", voiceCatalog);
+                case "thread/read" -> {
+                    assertEquals("legacy-remote", params.getString("threadId"));
+                    assertTrue(params.getBoolean("includeTurns"));
+                    yield obj("thread", obj("turns", array(obj("id", "old-turn", "items", array(
+                        obj("id", "old-image", "type", "imageGeneration", "status", "completed", "result", data))))));
+                }
+                case "thread/resume", "thread/realtime/start", "thread/realtime/stop" -> {
+                    assertEquals("legacy-remote", params.getString("threadId"));
+                    yield obj();
+                }
+                case "turn/start" -> {
+                    assertEquals("legacy-remote", params.getString("threadId"));
+                    yield obj("turn", obj("id", "next-turn"));
+                }
+                default -> throw new AssertionError(method);
+            };
+        });
+
+        call("chat.resume", obj("id", "legacy-remote"));
+        assertTrue(calls.isEmpty());
+        assertEquals("legacy-remote", call("live.start", args("legacy")).getString("threadId"));
+        assertEquals(List.of("thread/realtime/listVoices", "thread/resume", "thread/read", "thread/realtime/start"),
+            calls.stream().map(entry -> entry.optString("method")).toList());
+        JSONObject restored = call("state", obj());
+        assertEquals("legacy-remote", restored.getString("threadId"));
+        assertEquals("Keep this message", restored.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals(1, restored.getJSONArray("messages").getJSONObject(1).getJSONArray("images").length());
+        JSONObject persisted = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(stateFile)).getJSONObject(0);
+        assertEquals(1, persisted.getInt("imageHistoryVersion"));
+        assertEquals(2, persisted.getJSONArray("messages").length());
+
+        call("live.stop", obj("key", "legacy"));
+        calls.clear();
+        call("chat.send", obj("text", "Continue", "model", "selected-model"));
+        assertEquals(List.of("turn/start"), calls.stream().map(entry -> entry.optString("method")).toList());
+    }
+
     @Test public void reconnectDoesNotReplaceTheThreadForAnotherIdOrRpcCode() throws Exception {
         reopenWithMissingRollout(false, -32603, "remote-live");
         fails("live.start", args("different-code"));

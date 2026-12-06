@@ -623,6 +623,7 @@ public final class Engine {
             active.put("codexThreadId", remote); serverThreadId = remote;
         } else {
             serverThreadId = previousRemote;
+            restoreImageHistory();
             if (processRelease != null) updateLinuxLiveSettings(model, args.optString("effort"), params.getString("serviceTier"), resumed);
         }
         active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
