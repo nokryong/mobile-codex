@@ -790,6 +790,22 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
+                if (action.equals("ui.delegationFullControl")) {
+                    boolean requested = args.optBoolean("enabled");
+                    runOnUiThread(() -> {
+                        if (!requested) {
+                            engine.setSignedFullControlFromUi(false, (result, error) -> respond(id, result, error));
+                            return;
+                        }
+                        new AlertDialog.Builder(MainActivity.this).setTitle(t("페어링된 호스트의 전체 제어"))
+                            .setMessage(t("이 세션에서 페어링된 호스트가 전체 제어를 요청할 수 있습니다. 휴대폰에서 언제든 끌 수 있습니다."))
+                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) ->
+                                engine.setSignedFullControlFromUi(true, (result, error) -> respond(id, result, error)))
+                            .setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
+                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
+                    });
+                    return;
+                }
                 if (action.equals("ui.delegationEnable")) {
                     // Native consent only, like phone control: packaged web content cannot arm the intake by itself.
                     runOnUiThread(() -> {

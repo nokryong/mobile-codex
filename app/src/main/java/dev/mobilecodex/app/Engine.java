@@ -247,7 +247,8 @@ public final class Engine {
     private DelegatedTask delegatedTask;
     /** Live per-turn authorization for the delegated turn; null means ordinary-chat behavior. */
     private DelegatedTurnPolicy delegatedPolicy;
-    private PhoneUseService.SignedGrant signedPhoneGrant;
+    private volatile PhoneUseService.SignedGrant signedPhoneGrant;
+    private volatile boolean signedFullControlAllowed;
     static final long DELEGATION_POLL_MS = 1500;
     /** A gate failure after claim. The id is consumed and the receipt names the gate. */
     private static final class DelegationGate extends IOException {
@@ -776,10 +777,35 @@ public final class Engine {
 
     // ---- Debug-build ADB task intake -------------------------------------------------------------
     private JSONObject delegationView() {
-        return obj("supported", delegation != null, "enabled", delegationEnabled, "busy", delegatedTask != null,
+        return obj("supported", delegation != null, "enabled", delegationEnabled, "busy", delegatedTask != null, "signedFullControlAllowed", signedFullControlAllowed,
             "root", delegation == null ? "" : delegation.root().getAbsolutePath(), "pollMs", DELEGATION_POLL_MS);
     }
     boolean isDelegationSupported() { return delegation != null; }
+    void setSignedFullControlFromUi(boolean allowed, Reply reply) {
+        if (!allowed) {
+            signedFullControlAllowed = false;
+            var grant = signedPhoneGrant;
+            if (grant != null) grant.close();
+        }
+        io.execute(() -> {
+            try {
+                if (delegation == null) throw new IllegalStateException("Debug host intake is unavailable.");
+                if (allowed) {
+                    requireDelegationUnlockedSurface();
+                    ensureEngineIdle();
+                }
+                signedFullControlAllowed = allowed;
+                if (!allowed) {
+                    clearSignedHostChallenge();
+                    if (delegatedPolicy != null && delegatedPolicy.fullPhoneControl())
+                        revokeDelegation("operator_disabled");
+                }
+                publish();
+                reply.complete(delegationView(), null);
+            } catch (Exception failure) { reply.complete(null, failure); }
+        });
+    }
+
     void enrollSignedHostFromUi(dev.mobilecodex.app.core.hostproof.HostEnrollment host, Reply reply) {
         io.execute(() -> {
             try {
@@ -843,6 +869,7 @@ public final class Engine {
     /** Revoked by the user, by runtime stop/disconnect, and implicitly by process restart. */
     private void disableDelegation() {
         delegationEnabled = false;
+        signedFullControlAllowed = false;
         clearSignedHostChallenge();
         signedHostAuthorization = null;
         closeSignedPhoneGrant();
@@ -959,6 +986,8 @@ public final class Engine {
                 try {
                     boolean full = signedHostAuthorization.authorize(signed.proof(), request.prompt(), signed.fullPhoneControl());
                     clearSignedHostChallenge();
+                    if (full && !signedFullControlAllowed)
+                        throw new DelegationGate("full_control_not_enabled_on_device", "");
                     policy = DelegatedTurnPolicy.ownerApproved(full, request.id(), "");
                 } catch (dev.mobilecodex.app.core.hostproof.ProofException invalid) {
                     throw new DelegationGate("host_proof_rejected", "");
@@ -969,8 +998,10 @@ public final class Engine {
             // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
             clearActive(); draftAgents = new JSONArray();
             long acceptedAt = System.currentTimeMillis();
-            if (policy != null && policy.fullPhoneControl() && !delegationPhoneConsent())
-                signedPhoneGrant = PhoneUseService.enableForSignedTurn();
+            if (policy != null && policy.fullPhoneControl()) {
+                if (!delegationPhoneConsent()) signedPhoneGrant = PhoneUseService.enableForSignedTurn();
+                if (!signedFullControlAllowed) throw new DelegationGate("full_control_not_enabled_on_device", "");
+            }
             send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy);
             String turn = runningTurns.getOrDefault(threadId, "");
             if (active != null) {

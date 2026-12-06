@@ -1413,5 +1413,7 @@ window.MobileCodexEnglish = {
   "개발 호스트 확인": "Confirm development host",
   "이 키의 서명으로 승인 없이 휴대폰을 제어하는 개발 작업을 요청할 수 있습니다. 호스트에서 표시된 지문과 일치하는지 확인하세요.": "This key can request developer tasks that control the phone without approval prompts. Verify the fingerprint against the one shown on the host.",
   "등록 해제": "Remove pairing",
-  "올바른 P-256 공개 키를 입력하세요.": "Enter a valid P-256 public key."
+  "올바른 P-256 공개 키를 입력하세요.": "Enter a valid P-256 public key.",
+  "페어링된 호스트의 전체 제어": "Allow full control for the paired host",
+  "이 세션에서 페어링된 호스트가 전체 제어를 요청할 수 있습니다. 휴대폰에서 언제든 끌 수 있습니다.": "The paired host can request full control for this session. You can turn it off on the phone at any time."
 };
