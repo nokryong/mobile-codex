@@ -41,7 +41,16 @@ public final class DelegationMailbox {
     private static final Pattern INBOX_NAME = Pattern.compile("[0-9a-f]{32}\\.json");
     private static final Set<String> FIELDS = Set.of("version", "id", "createdAtMs", "prompt");
 
-    public record Request(String id, long createdAtMs, String prompt) {}
+    private static final Set<String> SIGNED_FIELDS = Set.of("version", "id", "prompt", "fullPhoneControl", "proof");
+    private static final int MAX_PROOF_BYTES = 1024;
+    private static final int MAX_PROOF_TEXT = 4 * ((MAX_PROOF_BYTES + 2) / 3);
+
+    public record SignedMode(boolean fullPhoneControl, byte[] proof) {
+        public SignedMode { proof = proof.clone(); }
+        @Override public byte[] proof() { return proof.clone(); }
+    }
+
+    public record Request(String id, long createdAtMs, String prompt, SignedMode signedMode) {}
     /** A request that did not start a turn. The receipt is already written when visible. */
     public static final class Rejected extends Exception {
         public final String code;
@@ -130,22 +139,41 @@ public final class DelegationMailbox {
         JSONObject request;
         try { request = StrictJson.object(text); }
         catch (IllegalArgumentException e) { throw new Rejected("invalid_json", "Request is not a strict JSON object"); }
+        Object rawVersion = request.opt("version");
+        boolean signed = rawVersion instanceof Integer version && version == 2;
+        Set<String> fields = signed ? SIGNED_FIELDS : FIELDS;
         for (Iterator<String> keys = request.keys(); keys.hasNext();) {
             String key = keys.next();
-            if (!FIELDS.contains(key)) throw new Rejected("unexpected_field", "Request contains an unsupported field");
+            if (!fields.contains(key)) throw new Rejected("unexpected_field", "Request contains an unsupported field");
         }
-        for (String field : FIELDS) if (!request.has(field)) throw new Rejected("missing_field", "Missing field: " + field);
-        if (!(request.opt("version") instanceof Integer version) || version != VERSION) throw new Rejected("unsupported_version", "Only version " + VERSION + " is accepted");
+        for (String field : fields) if (!request.has(field)) throw new Rejected("missing_field", "Missing field: " + field);
+        if (!signed && (!(rawVersion instanceof Integer version) || version != VERSION)) throw new Rejected("unsupported_version", "Request version is unsupported");
         if (!(request.opt("id") instanceof String requestId) || !requestId.equals(id)) throw new Rejected("id_mismatch", "The id field must equal the file name id");
-        Object created = request.opt("createdAtMs");
-        if (!(created instanceof Integer) && !(created instanceof Long)) throw new Rejected("invalid_timestamp", "createdAtMs must be an integer");
-        long createdAtMs = ((Number) created).longValue(), now = clock.getAsLong();
-        if (createdAtMs < now - MAX_AGE_MS) throw new Rejected("stale", "Request is older than " + (MAX_AGE_MS / 1000) + " seconds");
-        if (createdAtMs > now + MAX_FUTURE_MS) throw new Rejected("future_timestamp", "createdAtMs is more than " + (MAX_FUTURE_MS / 1000) + " seconds ahead");
+        long now = clock.getAsLong(), createdAtMs = now;
+        if (!signed) {
+            Object created = request.opt("createdAtMs");
+            if (!(created instanceof Integer) && !(created instanceof Long)) throw new Rejected("invalid_timestamp", "createdAtMs must be an integer");
+            createdAtMs = ((Number) created).longValue();
+            if (createdAtMs < now - MAX_AGE_MS) throw new Rejected("stale", "Request is older than " + (MAX_AGE_MS / 1000) + " seconds");
+            if (createdAtMs > now + MAX_FUTURE_MS) throw new Rejected("future_timestamp", "Request is more than " + (MAX_FUTURE_MS / 1000) + " seconds ahead");
+        }
         if (!(request.opt("prompt") instanceof String prompt)) throw new Rejected("invalid_prompt", "prompt must be a string");
         if (prompt.isBlank()) throw new Rejected("prompt_empty", "prompt must not be blank");
         if (prompt.getBytes(StandardCharsets.UTF_8).length > MAX_PROMPT_BYTES) throw new Rejected("prompt_too_long", "prompt exceeds " + MAX_PROMPT_BYTES + " UTF-8 bytes");
-        return new Request(id, createdAtMs, prompt);
+        return new Request(id, createdAtMs, prompt, signed ? parseSignedMode(request) : null);
+    }
+
+    private static SignedMode parseSignedMode(JSONObject request) throws Rejected {
+        if (!(request.opt("fullPhoneControl") instanceof Boolean flag))
+            throw new Rejected("invalid_phone_control_flag", "fullPhoneControl must be a Boolean");
+        if (!(request.opt("proof") instanceof String encoded) || encoded.isEmpty() || encoded.length() > MAX_PROOF_TEXT)
+            throw new Rejected("invalid_proof", "Signed proof is missing or oversized");
+        byte[] decoded;
+        try { decoded = Base64.getDecoder().decode(encoded); }
+        catch (IllegalArgumentException e) { throw new Rejected("invalid_proof", "Signed proof is not valid Base64"); }
+        if (decoded.length == 0 || decoded.length > MAX_PROOF_BYTES)
+            throw new Rejected("invalid_proof", "Signed proof is missing or oversized");
+        return new SignedMode(flag, decoded);
     }
 
     /** Receipt skeleton. Callers add only reviewed correlation fields (threadId, turnId, model, timestamps). */

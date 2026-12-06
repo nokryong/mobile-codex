@@ -47,6 +47,22 @@ public class DelegationMailboxTest {
         assertFalse(Files.exists(file)); assertTrue(Files.exists(work(ID)));
         assertNull("No receipt until the engine publishes one", box.result(ID));
     }
+    @Test public void signedRequestsCarryStrictFlagsAndBoundedProofs() throws Exception {
+        DelegationMailbox box = mailbox();
+        JSONObject signed = obj("version", 2, "id", ID, "prompt", "Open Settings",
+                "fullPhoneControl", "true", "proof", "AQID");
+        assertEquals("invalid_phone_control_flag", rejectCode(box, inbox(ID + ".json", signed.toString())));
+        Files.delete(result(ID));
+        signed.put("fullPhoneControl", true).put("proof", "?");
+        assertEquals("invalid_proof", rejectCode(box, inbox(ID + ".json", signed.toString())));
+        Files.delete(result(ID));
+        signed.put("proof", "AQID");
+        DelegationMailbox.Request request = box.claim(inbox(ID + ".json", signed.toString()));
+        assertTrue(request.signedMode().fullPhoneControl());
+        assertArrayEquals(new byte[]{1, 2, 3}, request.signedMode().proof());
+        assertEquals(now, request.createdAtMs());
+    }
+
     @Test public void stagingDotFilesAreNeverListedAndPendingIsBounded() throws Exception {
         DelegationMailbox box = mailbox();
         inbox("." + ID + ".json.tmp", "{partial");
@@ -95,7 +111,7 @@ public class DelegationMailboxTest {
             {"invalid_json", "[1]"},
             {"unexpected_field", obj("version", 1, "id", ID, "createdAtMs", now, "prompt", "x", "model", "gpt").toString()},
             {"missing_field", obj("version", 1, "id", ID, "createdAtMs", now).toString()},
-            {"unsupported_version", obj("version", 2, "id", ID, "createdAtMs", now, "prompt", "x").toString()},
+            {"unsupported_version", obj("version", 3, "id", ID, "createdAtMs", now, "prompt", "x").toString()},
             {"unsupported_version", obj("version", "1", "id", ID, "createdAtMs", now, "prompt", "x").toString()},
             {"id_mismatch", obj("version", 1, "id", ID.replace('0', '1'), "createdAtMs", now, "prompt", "x").toString()},
             {"invalid_timestamp", obj("version", 1, "id", ID, "createdAtMs", "now", "prompt", "x").toString()},

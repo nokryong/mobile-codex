@@ -850,6 +850,8 @@ public final class Engine {
         JSONObject receipt = delegation.receipt(request.id(), "rejected", "", "");
         DelegationMailbox.set(receipt, "createdAtMs", request.createdAtMs());
         try {
+            if (request.signedMode() != null)
+                throw new DelegationGate("signed_intake_not_enabled", "");
             if (!delegationEnabled) throw new DelegationGate("not_enabled", t("ADB 작업 수신이 꺼져 있습니다."));
             requireDelegationSurface();
             if (delegatedTask != null) throw new DelegationGate("busy", t("이전 ADB 작업이 아직 진행 중입니다."));
