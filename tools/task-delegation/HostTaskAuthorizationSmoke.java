@@ -24,7 +24,13 @@ public final class HostTaskAuthorizationSmoke {
         reject(gate, ProofParser.encode(altered), "smoke");
         reject(gate, ProofParser.encode(original), "changed");
         reject(gate, ProofParser.encode(sign(untrusted, challenge, nonce, promptHash, true, clock.millis() + 5000)), "smoke");
-        if (!gate.authorize(ProofParser.encode(original), "smoke")) throw new AssertionError("true flag lost");
+        try {
+            gate.authorize(ProofParser.encode(original), "smoke", false);
+            throw new AssertionError("mismatched envelope flag accepted");
+        } catch (ProofException expected) {
+            if (expected.kind() != ProofException.Kind.MALFORMED) throw expected;
+        }
+        if (!gate.authorize(ProofParser.encode(original), "smoke", true)) throw new AssertionError("true flag lost");
         reject(gate, ProofParser.encode(original), "smoke");
 
         challenge = gate.issueChallenge().bytes();
@@ -36,7 +42,7 @@ public final class HostTaskAuthorizationSmoke {
         reject(gate, ProofParser.encode(stopped), "smoke");
         gate.issueChallenge();
         reject(gate, ProofParser.encode(stopped), "smoke");
-        System.out.println("PASS: 8 Android verifier assertions");
+        System.out.println("PASS: 9 Android verifier assertions");
     }
 
     private static Proof sign(KeyPair pair, byte[] challenge, byte[] nonce, byte[] digest,

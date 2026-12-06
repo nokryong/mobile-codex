@@ -44,7 +44,18 @@ public final class HostTaskAuthorization {
     }
 
     public synchronized boolean authorize(byte[] proofBytes, String prompt) throws ProofException {
+        return authorize(ProofParser.parse(proofBytes), prompt);
+    }
+
+    public synchronized boolean authorize(byte[] proofBytes, String prompt, boolean requestedFullControl)
+            throws ProofException {
         Proof proof = ProofParser.parse(proofBytes);
+        if (proof.fullPhoneControl() != requestedFullControl)
+            throw new ProofException(ProofException.Kind.MALFORMED, "control mode mismatch");
+        return authorize(proof, prompt);
+    }
+
+    private boolean authorize(Proof proof, String prompt) throws ProofException {
         if (challenge == null || clock.millis() >= deadline
                 || proof.expiryEpochMillis() > deadline
                 || !MessageDigest.isEqual(challenge, proof.challenge())) {
