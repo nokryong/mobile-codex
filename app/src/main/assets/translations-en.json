@@ -1404,5 +1404,12 @@
   "설정된 기본 모델을 현재 모델 목록에서 찾을 수 없습니다.": "The configured default model is not in the current model list.",
   "ADB 작업 수신이 꺼져 있습니다.": "ADB task intake is off.",
   "이전 ADB 작업이 아직 진행 중입니다.": "The previous ADB task is still running.",
-  "실행 엔진이 다시 시작되어 ADB 작업 수신이 꺼졌습니다. 설정에서 다시 켜 주세요.": "The engine restarted, so ADB task intake was turned off. Enable it again in Settings."
+  "실행 엔진이 다시 시작되어 ADB 작업 수신이 꺼졌습니다. 설정에서 다시 켜 주세요.": "The engine restarted, so ADB task intake was turned off. Enable it again in Settings.",
+  "개발 호스트 등록": "Pair development host",
+  "P-256 공개 키 (Base64)": "P-256 public key (Base64)",
+  "이 호스트의 공개 키만 입력하세요. 개인 키는 호스트에 보관하세요.": "Enter only the host public key. Keep the private key on the host.",
+  "개발 호스트 확인": "Confirm development host",
+  "이 키의 서명으로 승인 없이 휴대폰을 제어하는 개발 작업을 요청할 수 있습니다. 호스트에서 표시된 지문과 일치하는지 확인하세요.": "This key can request developer tasks that control the phone without approval prompts. Verify the fingerprint against the one shown on the host.",
+  "등록 해제": "Remove pairing",
+  "올바른 P-256 공개 키를 입력하세요.": "Enter a valid P-256 public key."
 }

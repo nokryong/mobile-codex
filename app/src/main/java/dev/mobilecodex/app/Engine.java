@@ -775,6 +775,34 @@ public final class Engine {
             "root", delegation == null ? "" : delegation.root().getAbsolutePath(), "pollMs", DELEGATION_POLL_MS);
     }
     boolean isDelegationSupported() { return delegation != null; }
+    void enrollSignedHostFromUi(dev.mobilecodex.app.core.hostproof.HostEnrollment host, Reply reply) {
+        io.execute(() -> {
+            try {
+                if (delegation == null) throw new IllegalStateException("Debug host intake is unavailable.");
+                requireDelegationUnlockedSurface();
+                ensureEngineIdle();
+                delegation.clearChallenge();
+                String enrollmentId = UUID.randomUUID().toString();
+                boolean saved = context.getSharedPreferences("debug_host_enrollment", 0).edit()
+                        .putString("key", host.canonicalKey()).putString("id", enrollmentId).commit();
+                if (!saved) throw new IOException("Could not save host enrollment.");
+                reply.complete(obj("enrolled", true, "fingerprint", host.fingerprint()), null);
+            } catch (Exception error) { reply.complete(null, error); }
+        });
+    }
+
+    void revokeSignedHostFromUi(Reply reply) {
+        io.execute(() -> {
+            try {
+                if (delegation == null) throw new IllegalStateException("Debug host intake is unavailable.");
+                requireDelegationUnlockedSurface();
+                delegation.clearChallenge();
+                if (!context.getSharedPreferences("debug_host_enrollment", 0).edit().clear().commit())
+                    throw new IOException("Could not remove host enrollment.");
+                reply.complete(obj("enrolled", false), null);
+            } catch (Exception error) { reply.complete(null, error); }
+        });
+    }
     /** Only the visible Activity's native consent dialog calls this; never the WebView bridge or a model tool. */
     void enableDelegationFromUi(Reply reply) {
         io.execute(() -> {
@@ -813,13 +841,17 @@ public final class Engine {
     }
     /** Same visibility contract as phone control: a shown Activity on an unlocked, interactive device. */
     private void requireDelegationSurface() throws DelegationGate {
+        requireDelegationUnlockedSurface();
+        if (!delegationPhoneConsent())
+            throw new DelegationGate("phone_control_required", t("휴대폰 제어를 켜 주세요."));
+    }
+
+    private void requireDelegationUnlockedSurface() throws DelegationGate {
         if (ui == null) throw new DelegationGate("app_not_visible", t("앱 화면이 보이는 동안에만 ADB 작업을 받을 수 있습니다."));
         KeyguardManager lock = context.getSystemService(KeyguardManager.class);
         PowerManager power = context.getSystemService(PowerManager.class);
         if ((lock != null && lock.isDeviceLocked()) || (power != null && !power.isInteractive()))
             throw new DelegationGate("device_locked", t("기기의 잠금을 직접 해제하고 화면을 켜 주세요."));
-        if (!delegationPhoneConsent())
-            throw new DelegationGate("phone_control_required", t("휴대폰 제어를 켜 주세요."));
     }
     /** Engine-queue scan: claim bounded inbox entries, dispatch at most one, receipt the rest. */
     private void scanDelegation() {
