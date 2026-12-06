@@ -26,11 +26,16 @@ public final class HostTaskAuthorization {
         this.clock = clock;
     }
 
-    public synchronized byte[] issueChallenge() {
+    public record Challenge(String enrollmentId, byte[] bytes, long expiryMs) {
+        public Challenge { bytes = bytes.clone(); }
+        @Override public byte[] bytes() { return bytes.clone(); }
+    }
+
+    public synchronized Challenge issueChallenge() {
         challenge = new byte[Proof.CHALLENGE_BYTES];
         random.nextBytes(challenge);
         deadline = clock.millis() + LIFETIME_MS;
-        return challenge.clone();
+        return new Challenge(enrollmentId, challenge, deadline);
     }
 
     public synchronized void revoke() {

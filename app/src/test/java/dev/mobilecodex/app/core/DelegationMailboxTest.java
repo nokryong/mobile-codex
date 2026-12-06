@@ -63,6 +63,22 @@ public class DelegationMailboxTest {
         assertEquals(now, request.createdAtMs());
     }
 
+    @Test public void publishesOnlyTheActiveChallengeAndItsHandsetDeadline() throws Exception {
+        DelegationMailbox box = mailbox();
+        byte[] nonce = new byte[32];
+        var challenge = new dev.mobilecodex.app.core.hostproof.HostTaskAuthorization.Challenge("phone", nonce, now + 30_000);
+        nonce[0] = 1;
+        box.publishChallenge(challenge);
+        Path file = box.root().toPath().resolve("challenge.json");
+        JSONObject view = new JSONObject(readUtf8(file));
+        assertEquals(3, view.length());
+        assertEquals("phone", view.getString("enrollmentId"));
+        assertArrayEquals(new byte[32], java.util.Base64.getDecoder().decode(view.getString("challenge")));
+        assertEquals(now + 30_000, view.getLong("expiryMs"));
+        box.clearChallenge();
+        assertFalse(Files.exists(file));
+    }
+
     @Test public void stagingDotFilesAreNeverListedAndPendingIsBounded() throws Exception {
         DelegationMailbox box = mailbox();
         inbox("." + ID + ".json.tmp", "{partial");

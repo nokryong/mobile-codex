@@ -1,6 +1,7 @@
 package dev.mobilecodex.app.core;
 
 import dev.mobilecodex.app.core.sync.StrictJson;
+import dev.mobilecodex.app.core.hostproof.HostTaskAuthorization.Challenge;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -176,6 +177,18 @@ public final class DelegationMailbox {
         return new SignedMode(flag, decoded);
     }
 
+    public void publishChallenge(Challenge challenge) throws IOException {
+        if (challenge.expiryMs() <= clock.getAsLong()) throw new IOException("Challenge already expired");
+        writeAtomic(root.resolve("challenge.json"), obj(
+            "enrollmentId", challenge.enrollmentId(),
+            "challenge", Base64.getEncoder().encodeToString(challenge.bytes()),
+            "expiryMs", challenge.expiryMs()));
+    }
+
+    public void clearChallenge() throws IOException {
+        Files.deleteIfExists(root.resolve("challenge.json"));
+    }
+
     /** Receipt skeleton. Callers add only reviewed correlation fields (threadId, turnId, model, timestamps). */
     public JSONObject receipt(String id, String status, String code, String reason) {
         return obj("version", VERSION, "id", id, "status", status, "code", code == null ? "" : code, "reason", bounded(reason), "updatedAtMs", clock.getAsLong());
@@ -221,9 +234,12 @@ public final class DelegationMailbox {
         return oneLine.length() > MAX_REASON_CHARS ? oneLine.substring(0, MAX_REASON_CHARS) : oneLine;
     }
     private void write(String name, JSONObject receipt) throws IOException {
-        Files.createDirectories(results);
-        Path target = results.resolve(name + ".json");
-        Path pending = Files.createTempFile(results, "." + name + ".", ".tmp");
+        writeAtomic(results.resolve(name + ".json"), receipt);
+    }
+    private static void writeAtomic(Path target, JSONObject receipt) throws IOException {
+        Path parent = target.getParent();
+        Files.createDirectories(parent);
+        Path pending = Files.createTempFile(parent, "." + target.getFileName() + ".", ".tmp");
         try {
             try (FileOutputStream out = new FileOutputStream(pending.toFile())) { out.write(receipt.toString().getBytes(StandardCharsets.UTF_8)); out.getFD().sync(); }
             Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

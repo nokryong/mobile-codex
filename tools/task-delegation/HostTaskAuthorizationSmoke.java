@@ -17,7 +17,7 @@ public final class HostTaskAuthorizationSmoke {
         new SecureRandom().nextBytes(nonce);
         byte[] promptHash = MessageDigest.getInstance("SHA-256").digest("smoke".getBytes(StandardCharsets.UTF_8));
 
-        byte[] challenge = gate.issueChallenge();
+        byte[] challenge = gate.issueChallenge().bytes();
         Proof original = sign(trusted, challenge, nonce, promptHash, true, clock.millis() + 5000);
         Proof altered = new Proof(1, "SUBMIT_TASK", "lab-single-device", challenge,
                 nonce, false, promptHash, original.expiryEpochMillis(), original.signature());
@@ -27,10 +27,10 @@ public final class HostTaskAuthorizationSmoke {
         if (!gate.authorize(ProofParser.encode(original), "smoke")) throw new AssertionError("true flag lost");
         reject(gate, ProofParser.encode(original), "smoke");
 
-        challenge = gate.issueChallenge();
+        challenge = gate.issueChallenge().bytes();
         Proof passive = sign(trusted, challenge, nonce, promptHash, false, clock.millis() + 5000);
         if (gate.authorize(ProofParser.encode(passive), "smoke")) throw new AssertionError("false flag elevated");
-        challenge = gate.issueChallenge();
+        challenge = gate.issueChallenge().bytes();
         Proof stopped = sign(trusted, challenge, nonce, promptHash, true, clock.millis() + 5000);
         gate.revoke();
         reject(gate, ProofParser.encode(stopped), "smoke");
