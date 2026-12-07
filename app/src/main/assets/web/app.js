@@ -2647,12 +2647,18 @@
   document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => dismiss(b.dataset.close)));
   document.querySelectorAll('.sidebar-toggle').forEach(b => b.addEventListener('click', () => { if (matchMedia('(max-width:760px)').matches) sidebar(!document.body.classList.contains('sidebar-open')); else document.body.classList.toggle('sidebar-collapsed'); }));
   document.querySelectorAll('[data-prompt]').forEach(b => b.addEventListener('click', () => { $('prompt').value = b.dataset.prompt; saveDraft(); sizeComposer(); $('prompt').focus(); }));
-  for (const [buttonId, listId] of [['toggle-projects','projects'], ['toggle-history','sessions']]) {
+  const sidebarSections = [
+    ['toggle-projects', 'projects', '프로젝트 접기', '프로젝트 펼치기'],
+    ['toggle-history', 'sessions', '일반 대화 접기', '일반 대화 펼치기'],
+  ];
+  const labelSidebarSection = (button, collapseLabel, expandLabel) =>
+    button.setAttribute('aria-label', t(button.getAttribute('aria-expanded') === 'true' ? collapseLabel : expandLabel));
+  for (const [buttonId, listId, collapseLabel, expandLabel] of sidebarSections) {
     const button = $(buttonId), list = $(listId);
     const key = 'sidebar-section-' + listId;
     const apply = expanded => {
       button.setAttribute('aria-expanded', String(expanded));
-      button.setAttribute('aria-label', (listId === 'projects' ? '프로젝트 ' : '일반 대화 ') + (expanded ? '접기' : '펼치기'));
+      labelSidebarSection(button, collapseLabel, expandLabel);
       list.hidden = !expanded;
     };
     apply(localStorage.getItem(key) !== 'collapsed');
@@ -2843,6 +2849,7 @@
     const choice = $('language').value;
     try { await call('ui.locale', {language:choice}); } catch (error) { $('language').value = L.choice(); throw error; }
     saveDraft(); saveOptions(); L.set(choice);
+    for (const [buttonId, , collapseLabel, expandLabel] of sidebarSections) labelSidebarSection($(buttonId), collapseLabel, expandLabel);
     agentUi?.localize();
     const sizeRow = $('text-size').closest('.text-size-row');
     sizeRow.querySelector('strong').textContent = t('글자 크기');
