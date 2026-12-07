@@ -1,5 +1,7 @@
 package dev.mobilecodex.app;
 
+import static dev.mobilecodex.app.core.Texts.t;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import dev.mobilecodex.app.core.ChatIconInstructions;
@@ -48,7 +50,7 @@ final class AgentGroup {
         Set<String> aliases=new HashSet<>();
         for(String id:participants(session)){
             String alias=alias(session,id).toLowerCase(Locale.ROOT);
-            if(!alias.isBlank()&&!aliases.add(alias))throw new IllegalArgumentException("대화 참가자의 호출명이 중복되었습니다.");
+            if(!alias.isBlank()&&!aliases.add(alias))throw new IllegalArgumentException(t("대화 참가자의 호출명이 중복되었습니다."));
         }
     }
     /** Enabled agents in invitation order. */

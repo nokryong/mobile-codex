@@ -44,7 +44,7 @@ final class NativeLiveRtc implements LiveRtc {
             try { task.run(); } catch (RuntimeException | LinkageError error) { fail("음성 연결에 실패했습니다. 다시 연결해 주세요."); }
         });
     }
-    private void fail(String message) { if (!closed.get() && listener != null) listener.error(message); }
+    private void fail(String message) { if (!closed.get() && listener != null) listener.error(dev.mobilecodex.app.core.Texts.t(message)); }
     @Override public void start(Listener listener) {
         this.listener = listener;
         run(() -> {

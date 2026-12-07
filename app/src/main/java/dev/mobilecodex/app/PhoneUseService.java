@@ -71,14 +71,19 @@ public final class PhoneUseService extends AccessibilityService {
         PhoneUseService service = instance;
         if (service == null) return;
         service.gate.stop();
-        for (CompletableFuture<JSONObject> future : service.pending)
+        service.finishStop(true);
+    }
+
+    private void finishStop(boolean reportRevocation) {
+        for (CompletableFuture<JSONObject> future : pending)
             future.completeExceptionally(new IOException(t("휴대폰 제어가 중지되었습니다.")));
         Runnable cleanup = () -> {
-            // A delayed cleanup from an earlier stop must not remove a newly enabled stop button.
-            if (service.gate.enabled()) return;
-            service.invalidate(); service.removeStopButton(); service.changed();
+            if (gate.enabled()) return;
+            invalidate();
+            removeStopButton();
+            if (reportRevocation) changed();
         };
-        if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else service.main.post(cleanup);
+        if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else main.post(cleanup);
     }
     @Override protected void onServiceConnected() { instance = this; gate.stop(); changed(); }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {

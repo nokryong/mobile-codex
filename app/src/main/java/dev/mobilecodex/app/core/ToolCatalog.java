@@ -31,6 +31,18 @@ public final class ToolCatalog {
         PhoneToolCatalog.append(out);
         return out;
     }
+    /** Paired-host turns: identical file tools, zero phone tools. */
+    public static JSONArray allWithoutPhoneTools() {
+        JSONArray all = all();
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject tool = all.optJSONObject(i);
+            if (tool == null) continue;
+            if (PhoneToolCatalog.NAMES.contains(tool.optString("name"))) continue;
+            out.put(tool);
+        }
+        return out;
+    }
     private static JSONObject str(String description) { return obj("type", "string", "description", description); }
     private static JSONObject tool(String name, String description, JSONObject properties, String... required) {
         return obj("type", "function", "name", name, "description", description, "deferLoading", false,

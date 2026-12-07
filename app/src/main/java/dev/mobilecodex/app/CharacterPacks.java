@@ -1,5 +1,7 @@
 package dev.mobilecodex.app;
 
+import static dev.mobilecodex.app.core.Texts.t;
+
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
@@ -47,7 +49,7 @@ final class CharacterPacks {
         this.context = context.getApplicationContext();
         resolver = this.context.getContentResolver();
         File m = null;
-        try { m = CodexHome.open(this.context).child("character-packs.json"); } catch (Exception ignored) { error = "캐릭터팩 설정을 저장할 수 없습니다."; }
+        try { m = CodexHome.open(this.context).child("character-packs.json"); } catch (Exception ignored) { error = t("캐릭터팩 설정을 저장할 수 없습니다."); }
         metadata = m;
         try { JSONObject saved = new JSONObject(dev.mobilecodex.app.core.Utf8Files.read(metadata.toPath())); tree = saved.optString("tree", null); selectedId = saved.optString("selected", BUILTIN_ID); } catch (Exception ignored) { selectedId = BUILTIN_ID; }
         packs.put(BUILTIN_ID, builtin());
@@ -58,7 +60,7 @@ final class CharacterPacks {
     }
     void select(String id) {
         synchronized (lock) {
-            if (!BUILTIN_ID.equals(id) && (!packs.containsKey(id) || !packs.get(id).valid())) throw new IllegalArgumentException("유효한 캐릭터팩이 아닙니다.");
+            if (!BUILTIN_ID.equals(id) && (!packs.containsKey(id) || !packs.get(id).valid())) throw new IllegalArgumentException(t("유효한 캐릭터팩이 아닙니다."));
             String previous = selectedId; selectedId = id;
             try { saveMetadata(); } catch (RuntimeException e) { selectedId = previous; throw e; }
             configRevision++; generation++;
@@ -79,7 +81,7 @@ final class CharacterPacks {
                     while (c.moveToNext() && rows++ < MAX_PACKS * 8) {
                         String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
                         if (!isSafeId(name) || !DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) continue;
-                        if (directories++ >= MAX_PACKS) { scannedError = "캐릭터팩이 너무 많습니다."; break; }
+                        if (directories++ >= MAX_PACKS) { scannedError = t("캐릭터팩이 너무 많습니다."); break; }
                         String packId = packId(id);
                         Pack pack = readPack(root, id, packId, name);
                         scanned.put(packId, pack);
@@ -166,7 +168,7 @@ final class CharacterPacks {
     private static byte[] readBounded(InputStream in,int limit)throws Exception{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[32768];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>limit)throw new IllegalArgumentException("파일이 너무 큽니다.");out.write(b,0,n);}return out.toByteArray();}
     private static void validateImage(byte[] b,String mime){boolean png=b.length>=8&&b[0]==(byte)137&&b[1]==80&&b[2]==78&&b[3]==71&&b[4]==13&&b[5]==10&&b[6]==26&&b[7]==10;boolean webp=b.length>=12&&b[0]=='R'&&b[1]=='I'&&b[2]=='F'&&b[3]=='F'&&b[8]=='W'&&b[9]=='E'&&b[10]=='B'&&b[11]=='P';if(("image/png".equals(mime)&&!png)||("image/webp".equals(mime)&&!webp))throw new IllegalArgumentException("이미지 형식이 일치하지 않습니다.");BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(b,0,b.length,o);if(o.outWidth<=0||o.outHeight<=0||o.outWidth>MAX_DIMENSION||o.outHeight>MAX_DIMENSION)throw new IllegalArgumentException("이미지 크기가 올바르지 않습니다.");}
     private static String mime(String n){String x=n.toLowerCase(Locale.ROOT);if(x.endsWith(".png"))return "image/png";if(x.endsWith(".webp"))return "image/webp";return null;}
-    private void saveMetadata(){if(metadata==null)throw new IllegalStateException("캐릭터팩 설정을 저장할 수 없습니다.");try{JSONObject value=obj("tree",tree,"selected",selectedId);File tmp=new File(metadata.getParentFile(),metadata.getName()+".tmp");dev.mobilecodex.app.core.Utf8Files.write(tmp.toPath(),value.toString());try{Files.move(tmp.toPath(),metadata.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(Exception e){Files.move(tmp.toPath(),metadata.toPath(),StandardCopyOption.REPLACE_EXISTING);}}catch(Exception e){throw new IllegalStateException("캐릭터팩 설정을 저장할 수 없습니다.",e);}}
+    private void saveMetadata(){if(metadata==null)throw new IllegalStateException(t("캐릭터팩 설정을 저장할 수 없습니다."));try{JSONObject value=obj("tree",tree,"selected",selectedId);File tmp=new File(metadata.getParentFile(),metadata.getName()+".tmp");dev.mobilecodex.app.core.Utf8Files.write(tmp.toPath(),value.toString());try{Files.move(tmp.toPath(),metadata.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(Exception e){Files.move(tmp.toPath(),metadata.toPath(),StandardCopyOption.REPLACE_EXISTING);}}catch(Exception e){throw new IllegalStateException(t("캐릭터팩 설정을 저장할 수 없습니다."),e);}}
     private static boolean isSafeId(String x){return x!=null&&x.length()>0&&x.length()<=128&&!x.equals(".")&&!x.equals("..");}
     private static boolean isSafeFile(String x){return x!=null&&x.length()<=128&&!x.contains("/")&&!x.contains("\\")&&!x.equals(".")&&!x.equals("..")&&mime(x)!=null;}
     private static String packId(String documentId){try{byte[] b=MessageDigest.getInstance("SHA-256").digest(documentId.getBytes(StandardCharsets.UTF_8));StringBuilder s=new StringBuilder("custom-");for(int i=0;i<8;i++)s.append(String.format(Locale.ROOT,"%02x",b[i]));return s.toString();}catch(Exception e){return "custom-"+Integer.toHexString(documentId.hashCode());}}

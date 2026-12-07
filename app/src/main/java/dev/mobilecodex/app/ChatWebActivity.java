@@ -51,7 +51,7 @@ public final class ChatWebActivity extends Activity {
         try (var ui = getAssets().open("chat-web-custom.js"); var icons = getAssets().open("chat-icon-renderer.js")) {
             customScript = readAsset(ui);
             iconScript = readAsset(icons);
-        } catch (Exception error) { throw new IllegalStateException("Chat 화면 코드를 읽지 못했습니다.", error); }
+        } catch (Exception error) { throw new IllegalStateException(t("Chat 화면 코드를 읽지 못했습니다."), error); }
         SafeWebViewLayout safe = new SafeWebViewLayout(this);
         FrameLayout content = new FrameLayout(this);
         safe.addView(content, new FrameLayout.LayoutParams(-1, -1));
