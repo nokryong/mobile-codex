@@ -60,6 +60,10 @@ async function main(){
    catch(error) { console.log(await page.evaluate(()=>({status:document.querySelector('#live-status').textContent,calls:window.__liveFx.calls.map(c=>c.action),peers:window.__liveFx.peers.map(p=>p.pc.connectionState)})),errors); throw error; }
    assert.equal(await page.locator('#live-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
    assert.equal(await page.locator('#live-orb').evaluate(el=>el.getBoundingClientRect().width>100),true);
+   // The Live artwork is a 6x4 atlas: show a single cell, never the whole sheet.
+   assert.equal(await page.locator('#live-character').evaluate(el=>getComputedStyle(el).backgroundSize),'600% 400%');
+   assert.equal(await page.locator('#live-orb').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
+   await page.waitForFunction(()=>Number(document.querySelector('#live-character').dataset.frame)>0,null,{timeout:3000});
    // Android owns background microphone eligibility. This verifies the web side
    // keeps the existing peer/session across hide/show and still accepts events.
    const hiddenKey=await page.evaluate(()=>window.__liveFx.calls.find(c=>c.action==='live.start').args.key);

@@ -21,6 +21,49 @@
     return [...known.map(([label, values]) => ({label, ids:values.filter(id => ids.includes(id))})),
       {label:'기타', ids:ids.filter(id => !classified.has(id))}].filter(group => group.ids.length);
   }
+  // CodePet's Live atlas (agent-art/gpt/live.png) has six drawings per row:
+  // breathing, blink, speaking and thinking. Holds are in milliseconds.
+  const motion = {
+    breathing: [[0,650],[1,500],[2,600],[3,650],[4,500],[5,650]],
+    blink: [[6,50],[7,55],[8,45],[9,75],[10,65],[11,55]],
+    speaking: [[12,170],[13,100],[14,120],[15,85],[16,100],[13,90],[12,180],
+      [13,90],[16,120],[15,90],[14,110],[13,100],[17,260]],
+  };
+  // The drawings are spaced slightly tighter than their cells; register them horizontally.
+  const columnOffsets = [-4.688,-2.734,-1.172,1.172,2.734,4.688];
+  const blinkIntervals = [3900,5700,4400,6200,3400];
+  function frameAt(sequence, time, loop = true) {
+    const duration = sequence.reduce((sum, pair) => sum + pair[1], 0);
+    let offset = loop ? time % duration : Math.min(time, duration - 1);
+    for (const [frame, hold] of sequence) {
+      if (offset < hold) return frame;
+      offset -= hold;
+    }
+    return sequence[sequence.length - 1][0];
+  }
+  function createMotion() {
+    return {mode:'breathing', elapsed:0, blinkStart:null, blinkIndex:0, nextBlink:blinkIntervals[0]};
+  }
+  // Advances by dt milliseconds and returns the atlas cell to display.
+  function advanceMotion(state, dt, speaking, reduced = false) {
+    const mode = speaking ? 'speaking' : 'breathing';
+    if (reduced) return speaking ? 14 : 0;
+    if (state.mode !== mode) {
+      state.mode = mode; state.elapsed = 0; state.blinkStart = null;
+      state.nextBlink = blinkIntervals[state.blinkIndex % blinkIntervals.length];
+    }
+    state.elapsed += Math.max(0, Math.min(dt, 100));
+    if (state.elapsed >= state.nextBlink && state.blinkStart === null) state.blinkStart = state.elapsed;
+    if (state.blinkStart !== null && state.elapsed - state.blinkStart >= 345) {
+      state.blinkStart = null; state.blinkIndex += 1;
+      state.nextBlink = state.elapsed + blinkIntervals[state.blinkIndex % blinkIntervals.length];
+    }
+    if (state.blinkStart !== null) return frameAt(motion.blink, state.elapsed - state.blinkStart, false);
+    return frameAt(motion[mode], state.elapsed);
+  }
+  function framePosition(frame) {
+    return {x:`${(frame % 6) * 20}%`, y:`${Math.floor(frame / 6) * 100 / 3}%`, offset:`${columnOffsets[frame % 6]}%`};
+  }
   function create({call, getState, getOptions, show, close, t, errorText, changed}) {
     const $ = id => document.getElementById(id);
     let current = null, voices = [], loading = false, settings = false;
@@ -28,6 +71,17 @@
     let voice = localStorage.getItem('live-voice') || '', language = localStorage.getItem('live-language') || 'auto';
     const active = () => !!current;
     const status = text => { $('live-status').textContent = t(text); };
+    const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    let shownFrame = -1;
+    function showFrame(frame) {
+      if (frame === shownFrame) return;
+      shownFrame = frame;
+      const element = $('live-character'), position = framePosition(frame);
+      element.dataset.frame = String(frame);
+      element.style.setProperty('--frame-x', position.x);
+      element.style.setProperty('--frame-y', position.y);
+      element.style.transform = `translateX(${position.offset})`;
+    }
     function update() {
       const state = getState();
       $('live-task').hidden = !state.busy || !state.turnId;
@@ -78,6 +132,7 @@
     function release(session) {
       cancelAnimationFrame(session.frame);
       $('live-orb').style.transform = '';
+      showFrame(0);
     }
     async function end({hide = true, message = ''} = {}) {
       const previous = current; current = null;
@@ -104,7 +159,7 @@
       }
       if (!current) {
         if (getState().live?.key !== data.key) return;
-        current = {key:data.key, scale:1, velocity:0}; show('live-dialog'); setSettings(false);
+        current = {key:data.key, scale:1, velocity:0, motion:createMotion()}; show('live-dialog'); setSettings(false);
         if (!document.hidden) animate(current);
       }
       current.connected = !!data.connected; current.muted = !!data.muted;
@@ -123,13 +178,16 @@
       session.scale += session.velocity;
       $('live-orb').style.transform = `scale(${session.scale})`;
       $('live-orb').dataset.speaker = output > .05 ? 'assistant' : input > .05 ? 'user' : 'idle';
+      const now = performance.now(), dt = session.lastFrameAt === undefined ? 0 : now - session.lastFrameAt;
+      session.lastFrameAt = now;
+      showFrame(advanceMotion(session.motion, dt, output > .05, !!reducedMotion?.matches));
       session.frame = requestAnimationFrame(() => animate(session));
     }
     async function start() {
       if (current || loading) return;
       loading = true; setSettings(false); show('live-dialog'); status('연결 중…');
       $('live-caption-user').textContent = ''; $('live-caption-assistant').textContent = '';
-      const session = {key:crypto.randomUUID(), scale:1, velocity:0, muted:false, connected:false};
+      const session = {key:crypto.randomUUID(), scale:1, velocity:0, muted:false, connected:false, motion:createMotion()};
       current = session; update(); changed();
       const state = getState(), expectedThreadId = state.threadId || '', workspaceKey = state.workspace?.key || '', options = getOptions();
       try {
@@ -199,10 +257,11 @@
     document.addEventListener('visibilitychange', () => {
       if (!current) return;
       cancelAnimationFrame(current.frame);
+      current.lastFrameAt = undefined;
       if (!document.hidden) animate(current);
     });
     return {active, update, event, end};
   }
-  if (typeof module !== 'undefined') module.exports = {voicesFrom, voiceName, voiceGroups};
+  if (typeof module !== 'undefined') module.exports = {voicesFrom, voiceName, voiceGroups, createMotion, advanceMotion, framePosition};
   if (typeof window !== 'undefined') window.MobileCodexLive = {create, voicesFrom};
 })();
