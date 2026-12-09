@@ -92,4 +92,27 @@ public class AppUpdatesTest {
         assertThrows(IOException.class,()->updates.prepareInstall("00".repeat(32),(file,error)->fail("must not install")));
         assertFalse(updates.snapshot().getBoolean("busy"));
     }
+    @Test public void automaticLookupIsThrottledAndDoesNotDownloadWithoutWifi()throws Exception{
+        org.robolectric.Shadows.shadowOf(context.getSystemService(android.net.ConnectivityManager.class)).setActiveNetworkInfo(null);
+        updates.shutdown();assertTrue(apk.delete());
+        java.util.concurrent.atomic.AtomicInteger lookups=new java.util.concurrent.atomic.AtomicInteger();
+        CompletableFuture<JSONObject> checked=new CompletableFuture<>();
+        JSONObject item=release();
+        updates=new AppUpdates(context,state->{if(!state.optBoolean("busy"))checked.complete(state);},repo->{lookups.incrementAndGet();return array(item);});
+        updates.checkAutomatically();
+        assertEquals("available",checked.get(5,TimeUnit.SECONDS).getString("status"));
+        updates.checkAutomatically();
+        assertEquals(1,lookups.get());assertFalse(updates.snapshot().getBoolean("ready"));assertFalse(apk.isFile());
+    }
+    @Test public void automaticChecksSkipCustomSourcesAndAlreadyStagedApks()throws Exception{
+        updates.shutdown();
+        Context ctx=context;
+        var prefs=ctx.getSharedPreferences("app-updates",0);
+        prefs.edit().putString("downloaded",candidate.toString()).commit();
+        updates=new AppUpdates(ctx,state->{},repo->{throw new AssertionError("must not recheck an already staged APK");});
+        assertTrue(updates.snapshot().getBoolean("ready"));
+        updates.checkAutomatically();assertEquals("ready",updates.snapshot().getString("status"));
+        updates.configure("different/repo",false);
+        updates.checkAutomatically();assertEquals("idle",updates.snapshot().getString("status"));
+    }
 }
