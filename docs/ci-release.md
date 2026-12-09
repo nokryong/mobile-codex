@@ -1,16 +1,21 @@
 # CI and independent releases
 
-Both repositories (`nokryong/mobile-codex` and `SeeUSoon93/mobile-codex`) run UI/source tests first.
+This repository runs UI/source tests first.
 Only a successful `checks` job permits Android setup and the APK build.
 Browser suites stop at the first failure; opt in to collecting every suite
 with `MOBILE_CODEX_COLLECT_ALL_LAYOUT_FAILURES=1` for manual diagnosis.
 Android tasks stop on failure too; report uploads are the only always-run steps.
 
-Each repository builds and publishes its own main-branch commit after full
-validation, for both pushes and manual runs. The private repository does not
-wait for a public release or copy its APK. Release tags, assets and notes belong
-to the repository where the workflow runs. Android GitHub project sync has been
-removed, so builds no longer need a GitHub OAuth application variable.
+The workflow builds and publishes the checked-out main-branch commit after full
+validation, for both pushes and manual runs. Release tags, assets and notes
+belong to the repository where the workflow runs. Builds do not need a GitHub
+OAuth application variable.
+
+The public workflow does not enable private testing or publication. A separately
+maintained private checkout of these workflows must explicitly opt in by setting
+`MOBILE_CODEX_PRIVATE_REPOSITORY` to its own repository path in its own Actions
+variables. Private PR builds still require a same-repository PR and independently
+verified private visibility before any publication.
 
 Prepared runtimes and corresponding-source archives use exact content keys.
 Native/package inputs and packaging scripts are part of those keys. Prepared

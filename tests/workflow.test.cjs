@@ -17,7 +17,7 @@ test('required checks gate Android work; only trusted private artifact uploads t
  assert.match(build,/^    needs: checks$/m);
  assert.doesNotMatch(workflow,/!cancelled\(\)|--continue/);
  const optionalUploads=new Map([
-  ['ui-check-reports', /continue-on-error: \$\{\{ github\.repository == 'SeeUSoon93\/mobile-codex' && github\.event\.repository\.private == true && github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository \}\}/],
+  ['ui-check-reports', /continue-on-error: \$\{\{ vars\.MOBILE_CODEX_PRIVATE_REPOSITORY != '' && github\.repository == vars\.MOBILE_CODEX_PRIVATE_REPOSITORY && github\.event\.repository\.private == true && github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository \}\}/],
   ['mobile-codex-private-pr-test-apk', /if: env\.PRIVATE_TEST_PR == 'true'\n        continue-on-error: true/],
   ['mobile-codex-private-pr-tool-sources', /if: env\.PRIVATE_TEST_PR == 'true'\n        continue-on-error: true/],
   ['android-check-reports', /continue-on-error: \$\{\{ env\.PRIVATE_TEST_PR == 'true' \}\}/],
@@ -62,7 +62,7 @@ test('private and public main releases build independently after full checks',()
  assert.doesNotMatch(workflow,/^  mirror:|sync_release_assets.py|inputs.private_release/m);
  for (const name of ['checks','build']) assert.doesNotMatch(job(name),/^    if:/m);
  const step=job('build').slice(job('build').indexOf('- name: Publish versioned GitHub release'));
- assert.match(step,/github.repository == 'SeeUSoon93\/mobile-codex'/);
+ assert.match(step,/github.repository == vars\.MOBILE_CODEX_PRIVATE_REPOSITORY && github.event.repository.private == true/);
  assert.match(step,/github.repository == 'nokryong\/mobile-codex'/);
  assert.match(step,/github.ref == 'refs\/heads\/main' && github.event_name != 'pull_request' && !inputs.apk_only/);
  assert.match(job('build'),/assembleDebug testDebugUnitTest lintDebug assembleDebugAndroidTest/);

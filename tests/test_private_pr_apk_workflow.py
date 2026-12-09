@@ -47,11 +47,11 @@ class PrivatePrApkWorkflowTests(unittest.TestCase):
         (self.root / 'LICENSE').write_text('license', encoding='utf-8')
         (self.root / 'THIRD_PARTY_NOTICES.md').write_text('notices', encoding='utf-8')
         self.event_path = self.root / 'event.json'
-        self.event = dict(number=2, repository=dict(full_name='SeeUSoon93/mobile-codex', private=True),
-                          pull_request=dict(head=dict(repo=dict(full_name='SeeUSoon93/mobile-codex')),
-                                            base=dict(repo=dict(full_name='SeeUSoon93/mobile-codex'))))
-        self.env = dict(GITHUB_REPOSITORY='SeeUSoon93/mobile-codex', GITHUB_EVENT_NAME='pull_request',
-                        PRIVATE_TEST_PR='true', GITHUB_REF='refs/pull/2/merge', GITHUB_RUN_ID='12345',
+        self.event = dict(number=2, repository=dict(full_name='fixture-owner/fixture-mobile-codex', private=True),
+                          pull_request=dict(head=dict(repo=dict(full_name='fixture-owner/fixture-mobile-codex')),
+                                            base=dict(repo=dict(full_name='fixture-owner/fixture-mobile-codex'))))
+        self.env = dict(GITHUB_REPOSITORY='fixture-owner/fixture-mobile-codex', GITHUB_EVENT_NAME='pull_request',
+                        PRIVATE_TEST_PR='true', MOBILE_CODEX_PRIVATE_REPOSITORY='fixture-owner/fixture-mobile-codex', GITHUB_REF='refs/pull/2/merge', GITHUB_RUN_ID='12345',
                         GITHUB_RUN_ATTEMPT='1', GITHUB_SHA='a' * 40, GITHUB_EVENT_PATH=str(self.event_path),
                         GITHUB_STEP_SUMMARY=str(self.root / 'summary.md'))
         self.env.update(UPDATE_APK=str(self.apk), ANDROID_HOME='/fixture-sdk')
@@ -66,8 +66,8 @@ class PrivatePrApkWorkflowTests(unittest.TestCase):
             self.assertEqual('gh', command[0])
             self.commands.append(command)
             if command[1] == 'api':
-                self.assertEqual('repos/SeeUSoon93/mobile-codex', command[2])
-                result = dict(full_name='SeeUSoon93/mobile-codex', private=actual_private)
+                self.assertEqual('repos/fixture-owner/fixture-mobile-codex', command[2])
+                result = dict(full_name='fixture-owner/fixture-mobile-codex', private=actual_private)
             elif command[1:3] == ['release', 'create']:
                 self.notes.append(Path(command[command.index('--notes-file') + 1]).read_text(encoding='utf-8'))
                 result = None
@@ -114,11 +114,11 @@ class PrivatePrApkWorkflowTests(unittest.TestCase):
         edit = self.release_commands('edit')[0]
         self.assertIn('--draft=false', edit)
         self.assertIn('--latest=false', edit)
-        self.assertTrue(all(command[command.index('--repo') + 1] == 'SeeUSoon93/mobile-codex'
+        self.assertTrue(all(command[command.index('--repo') + 1] == 'fixture-owner/fixture-mobile-codex'
                             for command in self.commands if '--repo' in command))
         self.assertIn('Download the .apk asset directly', self.notes[0])
         summary = (self.root / 'summary.md').read_text(encoding='utf-8')
-        self.assertIn('https://github.com/SeeUSoon93/mobile-codex/releases/tag/' + tag, summary)
+        self.assertIn('https://github.com/fixture-owner/fixture-mobile-codex/releases/tag/' + tag, summary)
 
     def test_rerun_uses_a_new_tag_without_replacing_an_old_build(self):
         self.run_script()
@@ -132,6 +132,7 @@ class PrivatePrApkWorkflowTests(unittest.TestCase):
         cases = []
         for key, value in [('GITHUB_REPOSITORY', 'nokryong/mobile-codex'),
                            ('GITHUB_EVENT_NAME', 'push'), ('GITHUB_EVENT_NAME', 'workflow_dispatch'),
+                           ('MOBILE_CODEX_PRIVATE_REPOSITORY', ''), ('MOBILE_CODEX_PRIVATE_REPOSITORY', 'other-owner/fixture-mobile-codex'),
                            ('PRIVATE_TEST_PR', 'false'), ('GITHUB_REF', 'refs/heads/main'),
                            ('GITHUB_RUN_ID', '123;bad'), ('GITHUB_RUN_ATTEMPT', '0'), ('GITHUB_SHA', 'main')]:
             cases.append((dict(self.env, **{key: value}), self.event))
@@ -180,7 +181,7 @@ class PrivatePrApkWorkflowTests(unittest.TestCase):
         self.assertFalse(self.release_commands('edit'))
 
     def test_workflow_requires_full_checks_signed_assets_and_private_guard(self):
-        private_guard = ("github.repository == 'SeeUSoon93/mobile-codex' && github.event.repository.private == true "
+        private_guard = ("vars.MOBILE_CODEX_PRIVATE_REPOSITORY != '' && github.repository == vars.MOBILE_CODEX_PRIVATE_REPOSITORY && github.event.repository.private == true "
                          "&& github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository")
         self.assertIn('PRIVATE_TEST_PR: ${{ ' + private_guard + ' }}', WORKFLOW)
         self.assertIn("if: env.PRIVATE_TEST_PR == 'true' && !inputs.apk_only", STEP)
@@ -195,7 +196,7 @@ class PrivatePrApkWorkflowTests(unittest.TestCase):
         def artifact(name):
             return next(step for step in steps if 'actions/upload-artifact@' in step and '\n          name: ' + name + '\n' in step)
         ui = artifact('ui-check-reports')
-        self.assertIn("continue-on-error: ${{ github.repository == 'SeeUSoon93/mobile-codex'", ui)
+        self.assertIn("continue-on-error: ${{ vars.MOBILE_CODEX_PRIVATE_REPOSITORY != ''", ui)
         self.assertIn("github.event.repository.private == true && github.event_name == 'pull_request'", ui)
         self.assertIn('github.event.pull_request.head.repo.full_name == github.repository', ui)
         for name in ['mobile-codex-private-pr-test-apk', 'mobile-codex-private-pr-tool-sources']:

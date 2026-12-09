@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -13,7 +14,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def package(source, ndk, output, commit):
+def package(source, ndk, output, commit, repository):
+    if not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repository):
+        raise ValueError('An explicit source repository path is required')
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('A full source commit is required')
     patch_dir = ROOT / 'tools/runtime-patches'
@@ -59,7 +62,7 @@ def package(source, ndk, output, commit):
         'url': '',
         'integrity': 'sha512-' + base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode(),
         'source': manifest['repository'].removesuffix('.git') + '/tree/' + base,
-        'patchSource': 'https://github.com/SeeUSoon93/mobile-codex/blob/' + commit + '/tools/runtime-patches/' + manifest['patch'],
+        'patchSource': 'https://github.com/' + repository + '/blob/' + commit + '/tools/runtime-patches/' + manifest['patch'],
         'patchSha256': manifest['sha256'],
         'testOnly': True,
     })
@@ -75,5 +78,6 @@ if __name__ == '__main__':
     parser.add_argument('--ndk', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''))
     args = parser.parse_args()
-    package(args.source.resolve(), args.ndk.resolve(), args.output.resolve(), args.commit)
+    package(args.source.resolve(), args.ndk.resolve(), args.output.resolve(), args.commit, args.repository)

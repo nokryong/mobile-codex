@@ -16,7 +16,7 @@ class PublishReleaseTests(unittest.TestCase):
         with patch.dict(os.environ,env), patch.object(release,'validate_assets',return_value=({'versionName':'0.1.12-alpha'},[])), patch.object(release,'gh',return_value=json.dumps([[{'tag_name':'v0.1.12-alpha','draft':False}]])) as gh:
             release.publish();self.assertEqual(gh.call_count,1)
     def test_existing_private_version_stays_immutable(self):
-        env={'GITHUB_REPOSITORY':'SeeUSoon93/mobile-codex','GITHUB_SHA':'abc','GITHUB_REF':'refs/heads/main','GITHUB_EVENT_NAME':'push'}
+        env={'GITHUB_REPOSITORY':'fixture-owner/fixture-mobile-codex','GITHUB_SHA':'abc','GITHUB_REF':'refs/heads/main','GITHUB_EVENT_NAME':'push'}
         with tempfile.TemporaryDirectory() as directory:
             old = Path.cwd(); os.chdir(directory)
             try:
@@ -44,7 +44,7 @@ class PublishReleaseTests(unittest.TestCase):
     def test_private_push_publishes_its_own_build_without_public_release_notes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); (root / 'app.apk').write_bytes(b'x')
-            env={'GITHUB_REPOSITORY':'SeeUSoon93/mobile-codex','GITHUB_SHA':'private-build','GITHUB_REF':'refs/heads/main',
+            env={'GITHUB_REPOSITORY':'fixture-owner/fixture-mobile-codex','GITHUB_SHA':'private-build','GITHUB_REF':'refs/heads/main',
                  'GITHUB_EVENT_NAME':'push'}
             notes=[]
             def gh(*args):

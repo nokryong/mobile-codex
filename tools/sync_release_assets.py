@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Mirror the canonical public Mobile Codex release into the paired-repo build.
 
-This is deliberately a fail-closed CI gate.  It is only invoked for the
-SeeUSoon93 main/full-release workflow, and does not create, edit, or upload a
-GitHub release.
+This fail-closed helper is for an explicitly configured mirror checkout.
+It does not create, edit, or upload a GitHub release.
 """
 import argparse
 import hashlib
@@ -20,7 +19,6 @@ from prepare_update_release import inspect_apk as production_apk_metadata
 from sign_ci_apk import EXPECTED_CERT_SHA256, verify_certificate
 
 CANONICAL_REPO = 'nokryong/mobile-codex'
-MIRROR_REPO = 'SeeUSoon93/mobile-codex'
 POLL_SECONDS = 15
 TIMEOUT_SECONDS = 10 * 60
 SOURCE_ZIP = 'devtools-corresponding-source.zip'
@@ -322,7 +320,8 @@ def main():
     parser.add_argument('--without-build', action='store_true',
                         help='verify and mirror canonical assets without a local APK build')
     args = parser.parse_args()
-    if os.environ.get('GITHUB_REPOSITORY') != MIRROR_REPO or os.environ.get('GITHUB_REF') != 'refs/heads/main' or os.environ.get('GITHUB_EVENT_NAME') == 'pull_request' or os.environ.get('INPUTS_APK_ONLY', '').lower() == 'true':
+    mirror_repo = os.environ.get('MOBILE_CODEX_PRIVATE_REPOSITORY')
+    if not mirror_repo or mirror_repo == CANONICAL_REPO or os.environ.get('GITHUB_REPOSITORY') != mirror_repo or os.environ.get('GITHUB_REF') != 'refs/heads/main' or os.environ.get('GITHUB_EVENT_NAME') == 'pull_request' or os.environ.get('INPUTS_APK_ONLY', '').lower() == 'true':
         return
     if args.without_build:
         sync_without_build(args.build_tools, args.timeout, args.interval)

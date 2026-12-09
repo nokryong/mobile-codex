@@ -64,7 +64,7 @@ jobs:
       # Diagnostic screenshots only when a check failed; successful runs must not spend artifact quota.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure() && steps.reuse.outputs.reused != 'true'
-        continue-on-error: ${{ github.repository == 'SeeUSoon93/mobile-codex' && github.event.repository.private == true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: ${{ vars.MOBILE_CODEX_PRIVATE_REPOSITORY != '' && github.repository == vars.MOBILE_CODEX_PRIVATE_REPOSITORY && github.event.repository.private == true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           name: ui-check-reports
           path: |
@@ -83,7 +83,7 @@ jobs:
     env:
       PRODUCTION_APK: app/build/outputs/apk/release/app-release-unsigned.apk
       # Only trusted branches in the private test repository may access signing.
-      PRIVATE_TEST_PR: ${{ github.repository == 'SeeUSoon93/mobile-codex' && github.event.repository.private == true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+      PRIVATE_TEST_PR: ${{ vars.MOBILE_CODEX_PRIVATE_REPOSITORY != '' && github.repository == vars.MOBILE_CODEX_PRIVATE_REPOSITORY && github.event.repository.private == true && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       contents: write
     steps:
@@ -192,6 +192,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPDATE_APK: ${{ steps.update.outputs.apk-path }}
+          MOBILE_CODEX_PRIVATE_REPOSITORY: ${{ vars.MOBILE_CODEX_PRIVATE_REPOSITORY }}
         run: |
           python3 - <<'PY'
           import json
@@ -209,7 +210,7 @@ jobs:
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
           pr = event.get('pull_request') or {}
           number = event.get('number')
-          if (repo != 'SeeUSoon93/mobile-codex'
+          if (not repo or repo != os.environ.get('MOBILE_CODEX_PRIVATE_REPOSITORY')
               or os.environ.get('GITHUB_EVENT_NAME') != 'pull_request'
               or os.environ.get('PRIVATE_TEST_PR') != 'true'
               or event.get('repository', {}).get('full_name') != repo
@@ -305,7 +306,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Publish versioned GitHub release
-        if: (github.repository == 'nokryong/mobile-codex' || github.repository == 'SeeUSoon93/mobile-codex') && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.apk_only
+        if: (github.repository == 'nokryong/mobile-codex' || (vars.MOBILE_CODEX_PRIVATE_REPOSITORY != '' && github.repository == vars.MOBILE_CODEX_PRIVATE_REPOSITORY && github.event.repository.private == true)) && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.apk_only
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/publish_release.py --folder artifacts/update --apk "${{ steps.update.outputs.apk-path }}" --build-tools "$ANDROID_HOME/build-tools/35.0.0" --previous-manifest artifacts/previous/mobile-codex-update.json

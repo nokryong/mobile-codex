@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   runtime:
-    if: github.repository == 'SeeUSoon93/mobile-codex' && github.event.repository.private == true
+    if: vars.MOBILE_CODEX_PRIVATE_REPOSITORY != '' && github.repository == vars.MOBILE_CODEX_PRIVATE_REPOSITORY && github.event.repository.private == true
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
