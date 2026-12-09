@@ -294,6 +294,66 @@ public class LiveSessionTest {
         fails("live.start", args("one"));
         assertFalse(calls.stream().anyMatch(c -> c.optString("method").equals("thread/realtime/start")));
     }
+    @Test public void recognizedDeviceSpeechRunsOneExactModelTurnAndReadsItsResult() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        var marker = context.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready");
+        java.nio.file.Files.createDirectories(marker.getParent());
+        try (var manifest = context.getAssets().open("linux/manifest.json")) {
+            String id = new JSONObject(new String(manifest.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).getString("id");
+            java.nio.file.Files.write(marker, id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        context.getSharedPreferences("settings", 0).edit().putBoolean("voiceEnabled", true).commit();
+        field("processRelease", new File("official-linux"));
+        List<String> spoken = new ArrayList<>();
+        field("ui", new Engine.Ui() {
+            @Override public void event(String name, JSONObject data) {
+                if ("live.event".equals(name) && "deviceSpeech.result".equals(data.optString("method")))
+                    spoken.add(data.optJSONObject("params").optString("text"));
+            }
+            @Override public void approval(Engine.Approval approval) { }
+        });
+        engine.setTestTransport((method, params) -> {
+            calls.add(obj("method", method, "params", params));
+            return switch (method) {
+                case "thread/start" -> obj("thread", obj("id", "remote-live"), "model", "selected-model",
+                    "sandbox", obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
+                        "excludeTmpdirEnvVar", false, "excludeSlashTmp", false), "approvalPolicy", "on-request", "approvalsReviewer", "auto_review");
+                case "thread/resume" -> obj();
+                case "turn/start" -> obj("turn", obj("id", "one-turn"));
+                default -> throw new AssertionError(method);
+            };
+        });
+        JSONObject request = args("device").put("deviceSpeech", true).put("language", "en");
+        request.remove("sdp");
+        call("live.start", request);
+        notice("thread/realtime/closed", obj("threadId", "remote-live"));
+        notice("thread/realtime/error", obj("threadId", "remote-live", "message", "Previous transport error"));
+        notice("thread/realtime/item/completed", obj("threadId", "remote-live", "item",
+            obj("id", "old-tail", "type", "transcriptSegment", "role", "user", "text", "Old canonical tail")));
+        JSONObject state = call("state", obj());
+        assertEquals("device", state.getJSONObject("live").getString("key"));
+        assertEquals("Old canonical tail", state.getJSONArray("messages").getJSONObject(0).getString("text"));
+        call("live.text", obj("key", "device", "text", "Read the disk value"));
+        fails("live.text", obj("key", "device", "text", "Duplicate while busy"));
+        assertEquals("selected-model", params("turn/start").getString("model"));
+        assertFalse(params("thread/start").getString("developerInstructions").contains("read aloud as written"));
+        assertEquals("Read the disk value", params("turn/start").getJSONArray("input").getJSONObject(0).getString("text"));
+        assertTrue(params("turn/start").getJSONArray("input").getJSONObject(1).getString("text").contains("Respond in English"));
+        notice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "one-turn")));
+        notice("item/completed", obj("threadId", "remote-live", "turnId", "one-turn", "item",
+            obj("id", "actual-result", "type", "agentMessage", "phase", "final_answer", "text", "124131716 KiB")));
+        assertTrue(spoken.isEmpty());
+        notice("turn/completed", obj("threadId", "remote-live", "turn", obj("id", "one-turn", "status", "completed")));
+        call("live.stop", obj("key", "device"));
+        assertEquals(List.of("124131716 KiB"), spoken);
+        assertEquals(1, calls.stream().filter(c -> c.optString("method").equals("turn/start")).count());
+        assertFalse(calls.stream().anyMatch(c -> c.optString("method").startsWith("thread/realtime/")));
+        call("chat.send", obj("text", "Now write a longer response.", "model", "selected-model"));
+        assertFalse(params("thread/resume").getString("developerInstructions").contains("read aloud as written"));
+        JSONArray chatInput = params("turn/start").getJSONArray("input");
+        assertEquals("Now write a longer response.", chatInput.getJSONObject(0).getString("text"));
+        assertFalse(chatInput.toString().contains("For this reply only"));
+    }
     @Test public void linuxLiveSpeaksOnlyTheCompletedTurnAnswer() throws Exception {
         field("processRelease", new File("official-linux"));
         engine.setTestTransport((method, params) -> {
@@ -309,7 +369,12 @@ public class LiveSessionTest {
         });
         call("live.start", args("one"));
         assertTrue(params("thread/realtime/start").getBoolean("clientManagedHandoffs"));
+        assertEquals("selected-model", call("state", obj()).getJSONObject("live").getString("model"));
         notice("turn/started", obj("threadId", "remote-live", "turn", obj("id", "work")));
+        notice("model/rerouted", obj("threadId", "remote-live", "turnId", "old-work", "toModel", "old-model"));
+        assertEquals("", call("state", obj()).getJSONObject("live").getString("reroutedModel"));
+        notice("model/rerouted", obj("threadId", "remote-live", "turnId", "work", "toModel", "new-model"));
+        assertEquals("new-model", call("state", obj()).getJSONObject("live").getString("reroutedModel"));
         notice("item/completed", obj("threadId", "remote-live", "turnId", "work", "item",
             obj("id", "guess", "type", "agentMessage", "phase", "commentary", "text", "Checking now")));
         notice("item/completed", obj("threadId", "remote-live", "turnId", "work", "item",

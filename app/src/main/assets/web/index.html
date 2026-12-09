@@ -178,13 +178,17 @@
     <section id="live-conversation" class="live-conversation">
       <div class="live-orb-stage"><div id="live-orb" class="live-orb" aria-hidden="true"><div id="live-character" class="live-character-frame"></div></div></div>
       <p id="live-status" class="live-status" role="status"></p>
+      <p id="live-model" class="live-status" aria-live="polite" hidden></p>
       <div id="live-task" class="live-task" hidden><span>Codex 작업 중</span><button id="live-task-stop" class="secondary-button">작업 중지</button></div>
       <button id="live-retry" class="secondary-button" hidden>다시 연결</button>
+      <button id="live-listen" class="secondary-button" hidden>다시 말하기</button>
       <div class="live-captions"><p id="live-caption-user"></p><p id="live-caption-assistant"></p></div>
       <div class="live-controls"><form id="live-text-form" class="live-text-form"><input id="live-text" aria-label="Codex에게 메시지" placeholder="Codex에게 메시지" autocomplete="off"><button id="live-text-send" class="icon-button" aria-label="보내기" disabled><svg><use href="#i-send"/></svg></button></form><button id="live-mute" class="icon-button" aria-label="마이크 끄기" aria-pressed="false"><svg><use href="#i-mic"/></svg></button><button id="live-end" data-close="live-dialog" class="icon-button" aria-label="음성 대화 종료"><svg><use href="#i-close"/></svg></button></div>
     </section>
     <section id="live-settings-panel" class="live-settings-panel" hidden>
       <div class="live-setting"><span>모델</span><strong>Live</strong></div>
+      <label id="live-device-row" class="live-setting" hidden><span>Android 음성 사용</span><input id="live-device-speech" type="checkbox" aria-describedby="live-device-description"></label>
+      <p id="live-device-description" hidden>Android 음성 인식 서비스가 입력을 처리하며 네트워크를 사용할 수 있습니다. 답변은 설치된 오프라인 음성으로 읽습니다.</p>
       <details id="live-voice-picker" class="live-voice-picker">
         <summary id="live-voice-toggle"><span>음성</span><span class="live-voice-current"><span id="live-voice-name"></span><svg><use href="#i-down"/></svg></span></summary>
         <div id="live-voice-list" class="live-voice-list" role="radiogroup" aria-label="음성"></div>

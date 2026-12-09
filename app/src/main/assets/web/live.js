@@ -69,6 +69,7 @@
     let current = null, voices = [], loading = false, settings = false;
     let dismissedKey = '', restoringKey = '';
     let voice = localStorage.getItem('live-voice') || '', language = localStorage.getItem('live-language') || 'auto';
+    let deviceSpeech = localStorage.getItem('live-device-speech') === 'true';
     const active = () => !!current;
     const status = text => { $('live-status').textContent = t(text); };
     const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -82,12 +83,22 @@
       element.style.setProperty('--frame-y', position.y);
       element.style.transform = `translateX(${position.offset})`;
     }
+    const deviceTextReady = session => !session?.deviceSpeech || ['ready', 'listening', 'transcribing'].includes(session.speechPhase);
     function update() {
       const state = getState();
+      $('live-device-row').hidden = !state.linux?.voiceEnabled;
+      $('live-device-description').hidden = !state.linux?.voiceEnabled;
+      $('live-listen').hidden = !current?.deviceSpeech || current.muted || current.speechPhase !== 'ready';
+      const model = current?.key === state.live?.key ? state.live?.model : '';
+      const rerouted = model && state.live.reroutedModel;
+      const modelLabel = $('live-model');
+      const modelText = model ? t('작업 모델: {model}').replace('{model}', rerouted ? `${model} → ${rerouted}` : model) : '';
+      if (modelLabel.textContent !== modelText) modelLabel.textContent = modelText;
+      modelLabel.hidden = !model;
       $('live-task').hidden = !state.busy || !state.turnId;
       $('live-start').disabled = loading || !!current || !!state.busy || !!state.proBusy || !state.account?.type;
       $('live-mute').disabled = !current?.connected;
-      $('live-text-send').disabled = !current?.connected || !!current?.sending || !$('live-text').value.trim();
+      $('live-text-send').disabled = !current?.connected || !!current?.sending || !deviceTextReady(current) || !$('live-text').value.trim();
       $('live-mute').setAttribute('aria-pressed', String(!!current?.muted));
       $('live-mute').setAttribute('aria-label', t(current?.muted ? '마이크 켜기' : '마이크 끄기'));
       $('live-mute').classList.toggle('muted', !!current?.muted);
@@ -101,6 +112,11 @@
     function setSettings(value) {
       settings = value; $('live-settings-panel').hidden = !value; $('live-conversation').hidden = value;
       if (!value) $('live-voice-picker').open = false;
+      if (value) {
+        $('live-device-speech').checked = deviceSpeech;
+        $('live-voice-picker').hidden = !!current?.deviceSpeech;
+        $('live-language').value = language;
+      }
       $('live-settings-open').hidden = value; $('live-settings-back').hidden = !value;
       $('live-title').textContent = t(value ? '음성 설정' : 'Codex Live');
     }
@@ -163,24 +179,28 @@
         if (!document.hidden) animate(current);
       }
       current.connected = !!data.connected; current.muted = !!data.muted;
+      current.deviceSpeech = !!data.deviceSpeech; current.speechPhase = data.speechPhase || '';
       current.input = Number(data.input) || 0; current.output = Number(data.output) || 0;
       if (data.threadId) current.localThread = data.threadId;
       if (data.userCaption !== undefined) $('live-caption-user').textContent = data.userCaption;
       if (data.assistantCaption !== undefined) $('live-caption-assistant').textContent = data.assistantCaption;
-      status(current.connected ? (current.muted ? '마이크 꺼짐' : '듣고 있어요') : '연결 중…');
+      const speechState = {ready:'말할 준비가 되었습니다', listening:'듣고 있어요', transcribing:'음성을 인식하는 중…', working:'Codex 작업 중', speaking:'답변을 읽는 중…'};
+      const taskActive = ['working', 'speaking'].includes(current.speechPhase);
+      status(current.connected ? (data.error || (current.muted && !taskActive ? '마이크 꺼짐' : (speechState[current.speechPhase] || '듣고 있어요'))) : '연결 중…');
       update(); changed();
     }
     function animate(session) {
       if (current !== session) return;
       const input = session.muted ? 0 : session.input || 0, output = session.output || 0;
+      const speaking = session.deviceSpeech ? session.speechPhase === 'speaking' : output > .05;
       const target = 1 + Math.max(input, output) * .2;
       session.velocity = (session.velocity + (target - session.scale) * .24) * .66;
       session.scale += session.velocity;
       $('live-orb').style.transform = `scale(${session.scale})`;
-      $('live-orb').dataset.speaker = output > .05 ? 'assistant' : input > .05 ? 'user' : 'idle';
+      $('live-orb').dataset.speaker = speaking ? 'assistant' : input > .05 ? 'user' : 'idle';
       const now = performance.now(), dt = session.lastFrameAt === undefined ? 0 : now - session.lastFrameAt;
       session.lastFrameAt = now;
-      showFrame(advanceMotion(session.motion, dt, output > .05, !!reducedMotion?.matches));
+      showFrame(advanceMotion(session.motion, dt, speaking, !!reducedMotion?.matches));
       session.frame = requestAnimationFrame(() => animate(session));
     }
     async function start() {
@@ -190,11 +210,13 @@
       const session = {key:crypto.randomUUID(), scale:1, velocity:0, muted:false, connected:false, motion:createMotion()};
       current = session; update(); changed();
       const state = getState(), expectedThreadId = state.threadId || '', workspaceKey = state.workspace?.key || '', options = getOptions();
+      const useDeviceSpeech = !!state.linux?.voiceEnabled && deviceSpeech;
       try {
-        await loadVoices(); if (current !== session) return;
+        if (!useDeviceSpeech) await loadVoices();
+        if (current !== session) return;
         await call('live.microphone', {key:session.key}); if (current !== session) return;
         animate(session);
-        const result = await call('live.start', {...options, key:session.key, voice, language, expectedThreadId, workspaceKey});
+        const result = await call('live.start', {...options, key:session.key, voice, language, expectedThreadId, workspaceKey, deviceSpeech:useDeviceSpeech});
         if (current !== session) { await call('live.stop', {key:session.key}); return; }
         session.localThread = result.threadId; applyNativeState(result);
       } catch (error) { fail(session, error); }
@@ -223,6 +245,11 @@
     $('live-retry').addEventListener('click', start);
     $('live-end').addEventListener('click', () => end());
     $('live-task-stop').addEventListener('click', () => call('chat.stop').catch(error => status(errorText(error))));
+    $('live-listen').addEventListener('click', async () => {
+      if (!current?.deviceSpeech) return;
+      try { applyNativeState(await call('live.listen', {key:current.key})); }
+      catch (error) { status(errorText(error)); }
+    });
     $('live-mute').addEventListener('click', async () => {
       const session = current; if (!session?.connected) return;
       try { applyNativeState(await call('live.mute', {key:session.key, muted:!session.muted})); }
@@ -231,7 +258,7 @@
     $('live-text').addEventListener('input', update);
     $('live-text-form').addEventListener('submit', async e => {
       e.preventDefault(); const session = current, text = $('live-text').value.trim();
-      if (!session?.connected || session.sending || !text) return;
+      if (!session?.connected || session.sending || !deviceTextReady(session) || !text) return;
       session.sending = true;
       $('live-text-send').disabled = true;
       try { await call('live.text', {key:session.key, text}); if ($('live-text').value.trim() === text) $('live-text').value = ''; }
@@ -246,10 +273,12 @@
     });
     $('live-settings-apply').addEventListener('click', async () => {
       const nextVoice = $('live-voice').value, nextLanguage = $('live-language').value;
-      if (!voices.includes(nextVoice)) return;
-      const restart = current && (nextVoice !== voice || nextLanguage !== language);
-      voice = nextVoice; language = nextLanguage;
+      const nextDevice = !!getState().linux?.voiceEnabled && $('live-device-speech').checked;
+      const restart = current && (nextDevice !== deviceSpeech || (!nextDevice && nextVoice && nextVoice !== voice) || nextLanguage !== language);
+      if (voices.includes(nextVoice)) voice = nextVoice;
+      language = nextLanguage; deviceSpeech = nextDevice;
       localStorage.setItem('live-voice', voice); localStorage.setItem('live-language', language);
+      localStorage.setItem('live-device-speech', String(deviceSpeech));
       if (restart) { await end({hide:false}); await start(); } else setSettings(false);
     });
     $('live-dialog').addEventListener('close', () => { if (current && !$('live-dialog').open) end(); });

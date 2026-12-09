@@ -35,7 +35,11 @@ const packSnapshot = { folderName: 'Character packs', folderConfigured: true, se
       if (width < 760) await page.locator('.topbar .sidebar-toggle').click();
       await page.locator('#settings').click(); await page.locator('#settings-dialog').waitFor({ state: 'visible' }); await page.waitForTimeout(100);
       assert.equal(await page.locator('#character-pack-card').isVisible(), true); assert.equal(await page.locator('.character-pack-option').count(), 2);
-      assert.match(await page.locator('.message .chat-character').getAttribute('src'), /packs\/done\.png$/); const cardMetrics = await page.locator('.character-pack-option').evaluateAll(rows => rows.map(row => ({ width: row.clientWidth, scrollWidth: row.scrollWidth, imageWidths: [...row.querySelectorAll('.character-pack-icon')].map(image => image.getBoundingClientRect().width) }))); assert.ok(cardMetrics.every(row => row.scrollWidth <= row.width)); assert.ok(cardMetrics.every(row => row.imageWidths.every(width => width >= 32 && width <= 40))); await page.locator('.character-pack-option').first().click(); await page.waitForTimeout(30); assert.equal(await page.locator('.character-pack-option').first().getAttribute('aria-pressed'), 'true'); await page.locator('.character-pack-option').nth(1).click(); await page.waitForTimeout(30); assert.equal(await page.locator('.character-pack-option').nth(1).getAttribute('aria-pressed'), 'true');
+      assert.match(await page.locator('.message .chat-character').getAttribute('src'), /packs\/done\.png$/); const cardMetrics = await page.locator('.character-pack-option').evaluateAll(rows => rows.map(row => ({ width: row.clientWidth, scrollWidth: row.scrollWidth, imageWidths: [...row.querySelectorAll('.character-pack-icon')].map(image => image.getBoundingClientRect().width) }))); assert.ok(cardMetrics.every(row => row.scrollWidth <= row.width)); assert.ok(cardMetrics.every(row => row.imageWidths.every(width => width >= 32 && width <= 40)));
+      await page.locator('[data-pack-id="builtin"]').click();
+      await page.locator('[data-pack-id="builtin"][aria-pressed="true"]').waitFor({ state: 'attached' });
+      await page.locator('[data-pack-id="english"]').click();
+      await page.locator('[data-pack-id="english"][aria-pressed="true"]').waitFor({ state: 'attached' });
       await page.locator('#character-pack-refresh').click();
       await page.locator('.message .chat-character[src$="/packs/done-1.png"]').waitFor({ state: 'attached' });
       await page.locator('#character-pack-refresh:focus').waitFor({ state: 'attached' });
