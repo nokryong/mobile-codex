@@ -72,7 +72,8 @@ html[data-theme=dark] #live-start:hover:not(:disabled)::before { background: rgb
 @media (max-width: 360px) { .live-dialog { padding-inline: 12px; } .live-controls { gap: 6px; } .live-controls > .icon-button { min-width: 44px; height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .live-orb::before,.live-orb::after { animation: none; } }
 
-/* CodePet Live artwork; keep the voice-level animation transform. */
-.live-orb { border-radius:24%; background: url("agent-art/gpt/live.png") center / contain no-repeat; box-shadow:none; }
+/* CodePet Live artwork is a 6x4 atlas; show one cell and keep the voice-level transform. */
+.live-orb { border-radius:0; overflow:visible; background:none; box-shadow:none; -webkit-mask-image:linear-gradient(#000 0 85%,transparent 100%); mask-image:linear-gradient(#000 0 85%,transparent 100%); }
+.live-character-frame { width:100%; height:100%; background:url("agent-art/gpt/live.png") no-repeat var(--frame-x,0%) var(--frame-y,0%) / 600% 400%; clip-path:inset(3% 0 0); }
 .live-orb::before,.live-orb::after { display:none; }
 .live-orb[data-speaker="user"] { box-shadow:none; }
