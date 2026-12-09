@@ -1,6 +1,6 @@
 {
   "name": "mobile-codex-ui-tests",
-  "version": "0.4.9",
+  "version": "0.5.1",
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",

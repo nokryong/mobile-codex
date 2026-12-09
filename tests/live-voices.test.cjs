@@ -53,3 +53,83 @@ test('Live shows one atlas cell at a time and animates each motion row', () => {
   assert.equal(advanceMotion(createMotion(), 100, true, true), 14);
   assert.equal(advanceMotion(createMotion(), 100, false, true), 0);
 });
+
+test('Android speech is opt-in and shows the effective task model', async t => {
+  const fs = require('node:fs');
+  const {JSDOM} = require('jsdom');
+  const files = 'app/src/main/assets/web/';
+  for (const {linux, saved, expected} of [
+    {linux: true, saved: null, expected: false},
+    {linux: false, saved: 'true', expected: false},
+    {linux: true, saved: 'true', expected: true},
+  ]) {
+    const dom = new JSDOM(fs.readFileSync(files + 'index.html', 'utf8'), {
+      url: 'https://appassets.androidplatform.net/index.html',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    t.after(() => dom.window.close());
+    const w = dom.window;
+    let nextFrame;
+    w.requestAnimationFrame = callback => { nextFrame = callback; return 1; };
+    if (saved) w.localStorage.setItem('live-device-speech', saved);
+    w.eval(fs.readFileSync(files + 'live.js', 'utf8'));
+    const state = {threadId: 'thread', linux: {voiceEnabled: linux}, account: {type: 'chatgpt'}};
+    const calls = [];
+    const live = w.MobileCodexLive.create({
+      async call(action, args) {
+        calls.push({action, args});
+        if (action === 'live.voices') return {voices: {v3: ['cove']}};
+        if (action === 'live.start') {
+          state.live = {key: args.key, model: 'verified-model'};
+          return {key: args.key, connected: true, threadId: 'thread', deviceSpeech: expected};
+        }
+        return {};
+      },
+      getState: () => state,
+      getOptions: () => ({model: 'selected-model'}),
+      show() {}, close() {}, changed() {}, t: value => value,
+      errorText: error => error.message,
+    });
+    const $ = id => w.document.getElementById(id);
+    live.update();
+    assert.equal($('live-device-row').hidden, !linux);
+    $('live-start').click();
+    await new Promise(setImmediate);
+    const start = calls.find(call => call.action === 'live.start');
+    assert.equal(start.args.deviceSpeech, expected);
+    assert.equal(start.args.model, 'selected-model');
+    assert.equal(calls.some(call => call.action === 'live.voices'), !expected);
+    assert.match($('live-model').textContent, /verified-model/);
+    if (expected) {
+      const base = {key: start.args.key, connected: true, threadId: 'thread', deviceSpeech: true};
+      $('live-text').value = 'Check storage';
+      await live.event('live.audio', {...base, speechPhase: 'working', muted: true});
+      assert.equal($('live-status').textContent, 'Codex 작업 중');
+      assert.equal($('live-listen').hidden, true);
+      assert.equal($('live-text-send').disabled, true);
+      await live.event('live.audio', {...base, speechPhase: 'speaking', muted: false, output: 0});
+      assert.equal($('live-status').textContent, '답변을 읽는 중…');
+      nextFrame();
+      assert.equal($('live-orb').dataset.speaker, 'assistant');
+      assert.ok(Number($('live-character').dataset.frame) >= 12);
+      assert.equal($('live-text-send').disabled, true);
+      await live.event('live.audio', {...base, speechPhase: 'unavailable', error: 'No offline voice'});
+      assert.equal($('live-status').textContent, 'No offline voice');
+      assert.equal($('live-listen').hidden, true);
+      assert.equal($('live-text-send').disabled, true);
+      await live.event('live.audio', {...base, speechPhase: 'listening'});
+      assert.equal($('live-text-send').disabled, false);
+      nextFrame();
+      assert.equal($('live-orb').dataset.speaker, 'idle');
+    } else {
+      const base = {key: start.args.key, connected: true, threadId: 'thread', deviceSpeech: false};
+      await live.event('live.audio', {...base, output: 0.2});
+      nextFrame();
+      assert.equal($('live-orb').dataset.speaker, 'assistant');
+      await live.event('live.audio', {...base, output: 0});
+      nextFrame();
+      assert.equal($('live-orb').dataset.speaker, 'idle');
+    }
+  }
+});

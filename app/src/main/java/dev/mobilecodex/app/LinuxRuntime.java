@@ -106,7 +106,8 @@ public final class LinuxRuntime implements AutoCloseable {
     }
 
     public synchronized boolean voiceEnabled() {
-        return installed() && context.getSharedPreferences(PREFS, 0).getBoolean(VOICE_ENABLED, false);
+        // This is the user’s preference. A damaged installation must not opt them out.
+        return context.getSharedPreferences(PREFS, 0).getBoolean(VOICE_ENABLED, false);
     }
 
     public synchronized void setVoiceEnabled(boolean value) {

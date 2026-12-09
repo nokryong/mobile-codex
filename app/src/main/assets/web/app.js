@@ -1368,14 +1368,16 @@
     const info = linuxStatus(state.linux), supported = !!info && info.supported !== false;
     card.hidden = false;
     const voice = $('linux-voice-enabled');
+    const canUseLinuxVoice = supported && info.installed;
     $('linux-voice-title').textContent = t('Live에 Linux Codex 사용');
-    $('linux-voice-row').hidden = !supported || !info.installed || !Object.hasOwn(info, 'voiceEnabled');
     voice.checked = !!info?.voiceEnabled;
-    voice.disabled = !supported || !!info.busy || linuxRequestPending || (!info.enabled && !voice.checked);
+    $('linux-voice-row').hidden = !info || !Object.hasOwn(info, 'voiceEnabled') || (!voice.checked && !canUseLinuxVoice);
+    voice.disabled = !!info?.busy || linuxRequestPending || (!voice.checked && !(canUseLinuxVoice && info.enabled));
     const details = $('linux-environment-details'), status = $('linux-environment-status'), progress = $('linux-environment-progress'), install = $('linux-install'), cancel = $('linux-cancel'), remove = $('linux-remove'), enabled = $('linux-enabled'), enableRow = card.querySelector('.linux-enable-row');
     $('linux-environment-title').textContent = t('Linux 환경'); $('linux-environment-description').textContent = t('필요할 때만 내려받아 Codex와 터미널 명령에 사용합니다. 프로젝트 파일은 그대로 유지됩니다.'); $('linux-enable-title').textContent = t('Linux 환경 사용'); $('linux-enable-description').textContent = t('Codex와 기본 터미널에서 Linux 명령을 실행합니다.'); cancel.textContent = t('취소'); remove.textContent = t('Linux 환경 삭제');
     if (!supported) {
-      details.textContent = t('이 앱 버전에서는 Linux 환경을 사용할 수 없습니다.'); status.textContent = info?.error || ''; status.classList.toggle('error', !!info?.error); progress.hidden = true; install.hidden = true; cancel.hidden = true; remove.hidden = true; enableRow.hidden = true; return;
+      const error = linuxStatusError || info?.error || '';
+      details.textContent = t('이 앱 버전에서는 Linux 환경을 사용할 수 없습니다.'); status.textContent = error; status.classList.toggle('error', !!error); progress.hidden = true; install.hidden = true; cancel.hidden = true; remove.hidden = true; enableRow.hidden = true; return;
     }
     const total = Number(info.totalBytes ?? info.downloadBytes), downloaded = Number(info.downloadedBytes);
     const parts = [info.label || t('Linux 환경')];
