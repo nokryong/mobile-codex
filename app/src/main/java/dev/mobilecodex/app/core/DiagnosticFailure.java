@@ -71,10 +71,14 @@ public final class DiagnosticFailure extends IOException {
     /** UI retains the upstream message; diagnostics retain only a fixed classification. */
     public static final class RpcFailure extends IOException {
         final String category;
+        private final Number code;
         public RpcFailure(String message, JSONObject error) {
             super(message);
             category = remoteCategory(error);
+            Object rawCode = error == null ? null : error.opt("code");
+            code = rawCode instanceof Number number ? number : null;
         }
+        public boolean hasCode(int expected) { return code != null && code.doubleValue() == expected; }
     }
     public static String remoteCategory(JSONObject error) {
         if (error == null) return "turn_failed";
