@@ -705,7 +705,7 @@
     if (value.versionName) { $('update-current').textContent = t('현재 ') + value.versionName + t(' · 빌드 ') + value.versionCode; $('app-version').textContent = value.versionName; }
     if (!updateSourceDirty) { if (value.repository) $('update-repository').value = value.repository; if (typeof value.prereleases === 'boolean') $('update-prereleases').checked = value.prereleases; }
     $('update-repository').disabled = busy; $('update-prereleases').disabled = busy; $('update-check').disabled = busy;
-    $('update-status').textContent = value.message || t('업데이트 확인을 누르면 공개 릴리스를 조회합니다.');
+    $('update-status').textContent = value.message || t('공식 업데이트는 앱을 열 때 확인합니다.');
     $('update-cancel').hidden = !value.canCancel; $('update-cancel').disabled = updateRequestPending;
     $('update-progress').hidden = !['downloading','verifying'].includes(value.status);
     const percent = release?.size ? Math.max(0, Math.min(100, 100 * (value.received || 0) / release.size)) : 0;
