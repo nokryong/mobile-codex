@@ -23,6 +23,14 @@ runtime validation still runs on cache hits. Gradle's dependency/build caches
 are reused. A cache miss still needs the full preparation and has no promised
 completion time.
 
+If an upstream source URL disappears, the recovery step verifies the pinned
+release ZIP by size and SHA-256 before opening it. When the third-party notice
+has changed, it can replace the known historical notice with the checked-out
+copy while streaming the other members unchanged. The resulting ZIP must match
+the current license, notices, lock file, tools, native files and source manifest.
+Each upstream archive is checked against its individual SHA-256. A mismatch
+stops publication and leaves the previous output intact.
+
 Normal releases upload APK/source bytes to Releases only, not duplicate Actions
 artifacts. Explicit `apk_only` manual runs retain one uncompressed test artifact,
 still require UI/source checks, skip Android unit/lint suites, and never publish.

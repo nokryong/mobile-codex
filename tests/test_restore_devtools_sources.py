@@ -109,6 +109,45 @@ class SourceRecoveryTests(unittest.TestCase):
             self.assertEqual(result.read_bytes(), data)
             self.assertFalse(result.with_suffix('.recovery-partial').exists())
 
+    def test_only_known_notice_can_be_refreshed_and_original_archive_is_preserved(self):
+        digest, size = self.write()
+        original = self.bundle.read_bytes()
+        rebuilt = self.root / 'rebuilt.zip'
+        notice = self.root / 'THIRD_PARTY_NOTICES.md'
+        previous = hashlib.sha256(notice.read_bytes()).hexdigest()
+        notice.write_bytes(b'current project attribution')
+        with patch.object(recovery, 'SHA256', digest), patch.object(recovery, 'SIZE', size):
+            with self.assertRaises(ValueError):
+                recovery.prepare_verified_bundle(self.bundle, rebuilt, self.root)
+            with patch.object(recovery, 'PINNED_NOTICE_SHA256', previous):
+                result = recovery.prepare_verified_bundle(self.bundle, rebuilt, self.root)
+                self.assertEqual(result, rebuilt)
+                self.assertEqual(self.bundle.read_bytes(), original)
+                with zipfile.ZipFile(result) as archive:
+                    self.assertEqual(archive.read(notice.name), notice.read_bytes())
+                    for name, contents in self.members.items():
+                        if name != notice.name:
+                            self.assertEqual(archive.read(name), contents)
+                (self.root / 'tools/native/launcher.c').write_bytes(b'different native code')
+                with self.assertRaisesRegex(ValueError, 'launcher.c'):
+                    recovery.prepare_verified_bundle(self.bundle, rebuilt, self.root)
+
+    def test_notice_refresh_still_rejects_bad_sources_and_cleans_staging(self):
+        bad = dict(self.members)
+        bad[next(name for name in bad if name.startswith('archives/'))] = b'damaged'
+        digest, size = self.write(bad)
+        notice = self.root / recovery.NOTICE
+        previous = hashlib.sha256(notice.read_bytes()).hexdigest()
+        notice.write_bytes(b'updated notice')
+        class Response(io.BytesIO):
+            def geturl(self): return 'https://release-assets.githubusercontent.com/fixture'
+        with patch.object(recovery, 'SHA256', digest), patch.object(recovery, 'SIZE', size), \
+             patch.object(recovery, 'PINNED_NOTICE_SHA256', previous), \
+             patch.object(recovery.urllib.request, 'urlopen', return_value=Response(self.bundle.read_bytes())):
+            with self.assertRaisesRegex(ValueError, 'Internal source SHA-256'):
+                recovery.restore(self.root)
+        self.assertEqual(list((self.root / 'artifacts').iterdir()), [])
+
     def test_records_include_overrides_and_legacy_sources(self):
         record = {'url': 'https://example.test/a', 'sha256': 'a' * 64}
         lock = {'recipeArchive': record, 'packages': [dict(name='legacy', sourceArchive=record['url'], sourceSha256=record['sha256'])]}
