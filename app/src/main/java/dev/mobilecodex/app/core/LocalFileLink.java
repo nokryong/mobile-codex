@@ -37,10 +37,15 @@ public final class LocalFileLink {
     }
     public static boolean viewable(String path){
         String name=WorkspacePath.name(path).toLowerCase(Locale.ROOT);
+        int dot=name.lastIndexOf('.');
+        return (dot>=0 && IMAGE.contains(name.substring(dot+1))) || textViewable(path);
+    }
+    public static boolean textViewable(String path){
+        String name=WorkspacePath.name(path).toLowerCase(Locale.ROOT);
         if(Set.of("makefile","dockerfile","license","readme","copying","notice","gemfile","rakefile","cmakelists.txt").contains(name))return true;
         int dot=name.lastIndexOf('.');
         if(dot<0)return false;
         String ext=name.substring(dot+1);
-        return TEXT.contains(ext)||IMAGE.contains(ext);
+        return TEXT.contains(ext);
     }
 }

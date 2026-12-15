@@ -25,10 +25,15 @@
 
 ## Preparing a release
 
-기존 서명 환경 변수로 APK를 빌드합니다. 기존 설치와 같은 키 또는 Android가 인정하는 올바른 키 회전이 필요합니다. debug CI 키를 배포 키라고 간주하면 안 됩니다. 키를 생성·교체하거나 소스 저장소에 올리지 마세요.
+`app/build.gradle`의 `versionName`과 `versionCode`를 올리고 `package.json`과 잠금 파일의 버전도 맞춥니다. `docs/releases/<versionName>.md`에는 [0.6.0 예시](releases/0.6.0.md)처럼 `## 한국어`와 `## English` 제목을 두고 각 언어별로 `###` 소제목과 글머리표를 사용합니다. 0.6.0부터 이 파일이 APK의 `assets/legal/release.md`에 포함됩니다. 설치 후 **설정 → 업데이트 → 설치된 버전의 변경 사항**에서 오프라인으로 읽을 수 있습니다. 배포 단계에서 문서가 있으면 APK에 담긴 내용과 원문이 일치하는지 확인합니다.
+
+일반 배포는 아래의 Actions 서명 절차를 따릅니다. 수동 검증에는 기존 설치와 같은 키 또는 Android가 인정하는 올바른 키 회전이 필요합니다. 서명키와 비밀번호는 저장소 밖에 보관하세요. 다음 예시는 서명이 끝난 배포용 APK 경로를 `SIGNED_APK`로 지정한 경우입니다.
 
 ```sh
-python3 tools/prepare_update_release.py --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+gh release download --repo nokryong/mobile-codex --pattern mobile-codex-update.json --dir artifacts/previous
+python3 tools/prepare_update_release.py --apk "$SIGNED_APK" \
+  --build-tools "$ANDROID_HOME/build-tools/35.0.0" --identity app/build.gradle \
+  --previous-manifest artifacts/previous/mobile-codex-update.json --output artifacts/update
 ```
 
 스크립트는 Android `apksigner verify` 성공 후 `aapt2`에서 실제 앱 ID·버전·ABI를 읽고 이름 있는 APK, `.sha256`, `mobile-codex-update.json`을 `artifacts/update`에 만듭니다. JSON은 버전·크기·해시·공개 서명 인증서 지문을 기록합니다. 앱의 다운로드 검증은 GitHub 자산의 `digest`를 사용합니다.

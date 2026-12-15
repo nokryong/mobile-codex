@@ -25,6 +25,8 @@ public class AgentGroupTest {
         assertEquals(List.of(), AgentGroup.mentions("mail me@claude.ai, `@claude`, ```\n@gemini\n``` @file:claude.md @claudette @claude/x", people));
         assertEquals(List.of("codex", "claude", "gemini"), AgentGroup.mentions("@all 의견", people));
         assertEquals(List.of("gemini"), AgentGroup.mentions("@agy 확인", people));
+        assertEquals(List.of("codex"), AgentGroup.mentions("> @all check this\n> @gemini\n\n@codex yes", people));
+        assertEquals(List.of("claude"), AgentGroup.mentions("  > @codex ```\n@claude", people));
     }
     @Test public void everyoneAnswersWithoutMentionAndCodexAlwaysLeads() throws Exception {
         JSONObject s = session("claude", "gemini");

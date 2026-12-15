@@ -120,6 +120,63 @@ public class ChangeReviewTest {
         File nested=new File(root,"nested");assertTrue(nested.mkdir());
         assertThrows(IOException.class,()->ProjectWorktrees.create(root,nested,this::git));
     }
+    @Test public void worktreeReviewIncludesNewFilesAndOverlappingLocalEditsButNoRestoreCapability() throws Exception {
+        File target = temp.newFolder("linked checkout");
+        ProjectWorktrees.create(root, target, this::git);
+        String path = "한 글[1].txt";
+        write(path, "do not overwrite\n");
+        writeText(target.toPath().resolve(path), "proposal\n");
+        writeText(target.toPath().resolve("new file.md"), "extra\n");
+        git(target, List.of("add", "--", path));
+        String sourceIndex = git("write-tree");
+        byte[] targetIndex = git(target, List.of("write-tree"));
+        JSONObject list = changes.listWorktree(root, target);
+        assertEquals(git("rev-parse","HEAD"), list.getString("base"));
+        assertEquals(2, list.getJSONArray("entries").length());
+        assertEquals(path, list.getJSONArray("entries").getJSONObject(0).getString("path"));
+        assertTrue(list.getJSONArray("entries").getJSONObject(0).getBoolean("overlap"));
+        assertFalse(list.getJSONArray("entries").getJSONObject(1).getBoolean("overlap"));
+        String id = list.getString("reviewId");
+        JSONObject preview = changes.previewWorktree(root, target, id, path);
+        assertEquals("original\n", preview.getString("before"));
+        assertEquals("proposal\n", preview.getString("after"));
+        assertFalse(preview.getBoolean("canRestore"));
+        assertFalse(preview.has("token"));
+        assertFalse(changes.previewWorktree(root,target,id,"new file.md").getBoolean("beforeExists"));
+        assertThrows(IOException.class, () -> changes.restore(root, id));
+        assertThrows(IOException.class, () -> changes.previewWorktree(root, target, id, ".git/config"));
+        assertThrows(IOException.class, () -> changes.previewWorktree(target, root, id, path));
+        assertEquals(sourceIndex, git("write-tree"));
+        assertArrayEquals(targetIndex, git(target, List.of("write-tree")));
+        assertEquals("do not overwrite\n", readText(root.toPath().resolve(path)));
+        assertEquals("proposal\n", readText(target.toPath().resolve(path)));
+    }
+    @Test public void worktreeReviewRejectsSiblingRepositoriesChangedHeadsLinksAndUnlistedPaths() throws Exception {
+        File unrelated = temp.newFolder("other");
+        git(unrelated, List.of("init"));
+        git(unrelated, List.of("-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","other"));
+        assertThrows(IOException.class, () -> changes.listWorktree(root, unrelated));
+        assertThrows(IOException.class, () -> changes.listWorktree(root, root));
+        File linked = temp.newFolder("linked");
+        ProjectWorktrees.create(root, linked, this::git);
+        String path = "한 글[1].txt";
+        Files.delete(linked.toPath().resolve(path));
+        String id = changes.listWorktree(root, linked).getString("reviewId");
+        assertFalse(changes.previewWorktree(root, linked, id, path).getBoolean("afterExists"));
+        assertThrows(IOException.class, () -> changes.previewWorktree(root, linked, id, "../other"));
+        Files.createSymbolicLink(linked.toPath().resolve(path), root.toPath().resolve(path));
+        assertThrows(IOException.class, () -> changes.previewWorktree(root, linked, id, path));
+        Files.delete(linked.toPath().resolve(path));
+        git(linked, List.of("commit", "--allow-empty", "-m", "moved"));
+        assertThrows(IOException.class, () -> changes.previewWorktree(root, linked, id, path));
+        String next = changes.listWorktree(root, linked).getString("reviewId");
+        git("commit","--allow-empty","-m","new baseline");
+        assertThrows(IOException.class, () -> changes.previewWorktree(root, linked, next, path));
+    }
+    @Test public void ordinaryTextBeginningWithABinaryOrSizeLabelStillRendersAsText() throws Exception {
+        write("labels.txt","[바이너리 파일 · 15 bytes]\nThis is a text document.");
+        assertFalse(changes.preview(root,"labels.txt").getBoolean("previewLimited"));
+    }
     @Test public void localLinkResolutionStaysInsideGrantedRootAndNeverLaunches() throws Exception {
         assertEquals("한 글[1].txt",LocalFileLink.relative(new File(root,"한 글[1].txt").getPath(),root));
         assertEquals("src/file.js",LocalFileLink.relative("./src/file.js",root));

@@ -324,6 +324,7 @@ html[data-theme=dark] .topbar .outline-button::after { background: var(--fill-1)
 .topbar .outline-button:hover::after { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-sm); }
 html[data-theme=dark] .topbar .outline-button:hover::after { background: var(--fill-2); }
 .topbar .outline-button[aria-expanded="true"] { background: transparent; box-shadow: none; color: var(--on-solid); }
+html[data-theme] .topbar .outline-button[aria-expanded="true"]::after,
 .topbar .outline-button[aria-expanded="true"]::after { background: var(--solid); box-shadow: var(--shadow-button); }
 #header-project { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.02em; }
 .topbar-divider { color: var(--text-3); opacity: .65; }

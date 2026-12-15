@@ -10,8 +10,8 @@ android {
         applicationId 'dev.mobilecodex.app'
         minSdk 29
         targetSdk 35
-        versionCode 86
-        versionName '0.5.2'
+        versionCode 87
+        versionName '0.6.0'
         buildConfigField 'String', 'SOURCE_SHA', '"' + ((System.getenv('GITHUB_SHA') ?: 'local').take(12)) + '"'
         buildConfigField 'String', 'REPORT_RELAY_URL', '"https://mobile-codex-diagnostic-relay.vercel.app"'
         ndk { abiFilters 'arm64-v8a' }
@@ -79,6 +79,9 @@ def legalAssets = layout.buildDirectory.dir('generated/legalAssets')
 android.sourceSets.main.assets.srcDir(legalAssets)
 tasks.register('prepareLegalAssets', Sync) {
     from(rootProject.file('LICENSE'), rootProject.file('THIRD_PARTY_NOTICES.md'))
+    from(rootProject.file("docs/releases/${android.defaultConfig.versionName}.md")) {
+        rename { 'release.md' }
+    }
     into(legalAssets.map { it.dir('legal') })
 }
 tasks.named('preBuild').configure { dependsOn 'verifyRuntime', 'prepareLegalAssets' }

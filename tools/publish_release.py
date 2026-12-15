@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import zipfile
 
 
 def gh(*args):
@@ -16,6 +17,15 @@ def gh(*args):
         # Surface gh's own message; a bare CalledProcessError hides why a release failed.
         raise RuntimeError(f"gh {' '.join(args[:3])} failed ({result.returncode}): {(result.stderr or result.stdout).strip()}")
     return result.stdout
+
+
+def verify_packaged_notes(apk: Path, source: Path) -> None:
+    """The installed, offline changelog must match the one used for this release."""
+    expected = source.read_bytes()
+    with zipfile.ZipFile(apk) as archive:
+        matches = [info for info in archive.infolist() if info.filename == 'assets/legal/release.md']
+        if len(matches) != 1 or matches[0].file_size != len(expected) or archive.read(matches[0]) != expected:
+            raise ValueError('Release notes in the APK do not match ' + source.name)
 
 
 def validate_assets(folder: Path, *, apk_path=None, build_tools=None) -> tuple[dict, list[Path]]:
@@ -39,6 +49,9 @@ def validate_assets(folder: Path, *, apk_path=None, build_tools=None) -> tuple[d
         from prepare_update_release import inspect_apk
         if inspect_apk(apk, build_tools, expected=metadata) != metadata:
             raise ValueError('Final APK does not match its verified manifest')
+        notes = Path('docs/releases') / (version + '.md')
+        if notes.is_file():
+            verify_packaged_notes(apk, notes)
     with apk.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     if digest != metadata['sha256'] or apk.stat().st_size != metadata['size']:

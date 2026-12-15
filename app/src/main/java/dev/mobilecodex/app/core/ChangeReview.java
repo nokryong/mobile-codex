@@ -15,9 +15,14 @@ public final class ChangeReview {
     private static final int LIMIT = 8 * 1024 * 1024;
     private final File backups;
     private final Runner runner;
+    private final WorktreeReview worktrees;
     private final LinkedHashMap<String, Preview> previews = new LinkedHashMap<>();
     private record Preview(File root, String path, byte[] expected, byte[] replacement, String head, String label, long time) {}
-    public ChangeReview(File backups, Runner runner) { this.backups = backups; this.runner = runner; }
+    public ChangeReview(File backups, Runner runner) {
+        this.backups = backups;
+        this.runner = runner;
+        worktrees = new WorktreeReview(runner);
+    }
     private byte[] git(File root, String... args) throws Exception { return runner.run(root, Arrays.asList(args)); }
     private String head(File root) throws Exception {
         git(root, "rev-parse", "--is-inside-work-tree");
@@ -36,16 +41,30 @@ public final class ChangeReview {
     }
     public JSONObject preview(File root, String path) throws Exception {
         Path target = safe(root, path); byte[] current = read(target);
-        String head = head(root); byte[] original = null;
+        String head = head(root);
+        return remember(root, path, current, committed(root, head, path), head, t("HEAD 내용으로 복원"));
+    }
+    private byte[] committed(File root, String head, String path) throws Exception {
         if (!head.isEmpty()) {
             String tree = new String(git(root, "ls-tree", "-z", head, "--", path), StandardCharsets.UTF_8);
             if (!tree.isEmpty()) {
                 String[] fields = tree.substring(0, tree.indexOf('\t')).split(" ");
                 if (!fields[0].equals("100644") && !fields[0].equals("100755")) throw new IOException(t("일반 파일만 복원할 수 있습니다. 링크·하위 저장소는 터미널에서 확인해 주세요."));
-                original = git(root, "cat-file", "blob", fields[2]);
+                return git(root, "cat-file", "blob", fields[2]);
             }
         }
-        return remember(root, path, current, original, head, t("HEAD 내용으로 복원"));
+        return null;
+    }
+    public JSONObject listWorktree(File root, File target) throws Exception {
+        return worktrees.list(root, target);
+    }
+    public JSONObject previewWorktree(File root, File target, String reviewId, String path) throws Exception {
+        String base = worktrees.verifiedBase(root, target, reviewId, path);
+        byte[] after = read(safe(target, path));
+        byte[] before = committed(root, base, path);
+        // No restore token is created, including for a file that is new or deleted in the other checkout.
+        return comparison(path, after, before).put("canRestore", false)
+            .put("note", t("원본의 HEAD와 선택한 Worktree의 현재 파일을 비교합니다. 파일과 스테이징은 그대로 유지됩니다."));
     }
     // Git supplies every patch byte. UI receives only an opaque token and text.
     // Unlike the HEAD comparison, these hunks are relative to the index (or HEAD).
@@ -187,12 +206,15 @@ public final class ChangeReview {
         String token = UUID.randomUUID().toString();
         while (previews.size() >= 8) previews.remove(previews.keySet().iterator().next());
         previews.put(token, new Preview(root.getCanonicalFile(), path, current, replacement, head, label, System.currentTimeMillis()));
-        String before = text(replacement), after = text(current);
-        boolean limited = before.startsWith(t("[바이너리 파일")) || after.startsWith(t("[바이너리 파일")) || before.startsWith(t("[큰 파일")) || after.startsWith(t("[큰 파일"));
-        return obj("token", token, "path", path, "before", before, "after", after, "beforeExists", replacement != null,
-            "afterExists", current != null, "actionLabel", label, "canRestore", !Arrays.equals(current, replacement),
-            "previewLimited", limited, "beforeSha256", hash(replacement), "afterSha256", hash(current),
-            "note", t("현재 파일은 복원 전에 별도로 보관합니다. 다른 곳에서 파일이 바뀌면 복원을 중단합니다. Git 스테이징은 변경하지 않습니다."));
+        return comparison(path, current, replacement).put("token", token).put("actionLabel", label)
+            .put("canRestore", !Arrays.equals(current, replacement))
+            .put("note", t("현재 파일은 복원 전에 별도로 보관합니다. 다른 곳에서 파일이 바뀌면 복원을 중단합니다. Git 스테이징은 변경하지 않습니다."));
+    }
+    private static JSONObject comparison(String path, byte[] current, byte[] replacement) {
+        DisplayText before = text(replacement), after = text(current);
+        return obj("path", path, "before", before.value(), "after", after.value(), "beforeExists", replacement != null,
+            "afterExists", current != null, "previewLimited", before.limited() || after.limited(),
+            "beforeSha256", hash(replacement), "afterSha256", hash(current));
     }
     public JSONObject restore(File root, String token) throws Exception {
         Preview p = previews.get(token);
@@ -248,13 +270,15 @@ public final class ChangeReview {
     }
     private static void save(File file, JSONObject value) throws Exception { Utf8Files.write(file.toPath(), value.toString()); }
     private static String hash(byte[] data) { return data == null ? "missing" : WorkspacePath.hash(data); }
-    private static String text(byte[] bytes) {
-        if (bytes == null) return "";
-        if (bytes.length > 1024 * 1024) return t("[큰 파일 · ") + bytes.length + " bytes]";
+    private record DisplayText(String value, boolean limited) {}
+    private static DisplayText text(byte[] bytes) {
+        if (bytes == null) return new DisplayText("", false);
+        if (bytes.length > 1024 * 1024) return new DisplayText(t("[큰 파일 · ") + bytes.length + " bytes]", true);
         try {
-            String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-            return text.indexOf('\0') < 0 ? text : t("[바이너리 파일 · ") + bytes.length + " bytes]";
-        } catch (CharacterCodingException e) { return t("[바이너리 파일 · ") + bytes.length + " bytes]"; }
+            String text = strictText(bytes);
+            if (text.indexOf('\0') < 0) return new DisplayText(text, false);
+        } catch (CharacterCodingException ignored) { }
+        return new DisplayText(t("[바이너리 파일 · ") + bytes.length + " bytes]", true);
     }
     private static byte[] read(Path file) throws IOException {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;

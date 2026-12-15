@@ -1,8 +1,20 @@
 # Verification — current scope
 
-This branch's app metadata is `0.3.7` (`versionCode 72`, ARM64, Android 10+). See the [release notes](releases/0.3.7.md) for changes and the widget device-testing limits. No additional physical-device testing was performed for this release preparation. The automated records below are historical entries for the versions named in their headings; they are not evidence of current physical-device behavior. Current release checks, Android tests, lint, build and signing results are recorded in the public [Android APK workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml). Published release availability is tracked in the public [Releases](https://github.com/nokryong/mobile-codex/releases) page. GitHub project sync, Chat mode switching and Pro consultation are removed. Project JSON transfer and historical messages remain available. The entries below describing removed features are historical.
+Mobile Codex [0.6.0](releases/0.6.0.md) targets ARM64 devices on Android 10 or later (versionCode 87). The [Android APK workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) records checks and signing for the exact commit. The [release page](https://github.com/nokryong/mobile-codex/releases/tag/v0.6.0) contains the APK, verification metadata, notices and corresponding tool sources.
 
-Physical Android login, WebView behavior, SAF folder access, and device-specific performance remain outside this document's automated browser/build evidence unless an entry explicitly says otherwise. Do not treat an account-security or device-login prompt alone as a confirmed app defect; report the exact prompt and screen when opening an issue.
+## 0.6.0 verification coverage
+
+| Area | Evidence and limits |
+| --- | --- |
+| Offline conversation library | Native tests cover literal search, paging, archive and restore, saved notes, follow-up markers, Markdown output, and preserving live replies during edits. Failure and recovery cases use isolated session files. |
+| Agent activity and queues | Simulated provider events and a fixed clock exercise paused queues, stale edits, ambiguous delivery, activity filters, leap years, shorter months and rolling seven-day comparisons. These tests do not contact paid providers. |
+| Workspace and Git | Temporary Git repositories and linked worktrees cover staged, unstaged, deleted, untracked and overlapping paths. Tests reject unrelated roots, stale heads, unlisted paths and symlinks. File search covers UTF-8, CRLF, binary files, scan limits and cancellation. |
+| Packaged UI | The [browser suite](../tools/verify_library_browser.cjs) uses a local synthetic workspace in six combinations of viewport, language, theme and text size. The README screenshots show this fixture. Ten browser suites also cover the existing app surfaces. |
+| Release integrity | Gradle packages the versioned bilingual notes. The publisher checks that the embedded document matches the source when preparing a verified APK. The signing policy is in [release-policy.json](../tools/release-policy.json). |
+
+The local Android build used a Linux filesystem under WSL and the verified packaged runtime from the previous release. The Android device test APK was assembled. Physical-device installation, real account login, provider-backed folder access, background delivery and Android WebView behavior remain on the [device checklist](device-validation.md).
+
+The entries below are historical records for the named versions. They can describe removed features, including GitHub project sync, Chat mode switching and Pro consultation. Project JSON transfer and historical messages remain available.
 
 ## 0.2.6-alpha.2 private Pro consultation
 

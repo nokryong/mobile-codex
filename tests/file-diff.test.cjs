@@ -80,16 +80,49 @@ test('8 MiB inputs with millions of short lines and a long changed line stay bou
   assert.equal(long.truncated,true);assert.ok(changed(long).every(line=>line.text.length<=4002));
 });
 
+test('split view pairs adjacent edits, skips blank cells and never breaks surrogate pairs',()=>{
+  const {pairLines,changedRange,tokenize}=require('../app/src/main/assets/web/code-review.js');
+  const rows=pairLines(['-','-','+','omitted','+',' ','-','+'].map((kind,i)=>({kind,text:String(i)})));
+  assert.deepEqual(rows.map(([a,b])=>[a?.text,b?.text]),[['0','2'],['1',undefined],['3','3'],[undefined,'4'],['5','5'],['6','7']]);
+  assert.deepEqual(changedRange('a😁b','a😄b'),[1,3]);
+  assert.deepEqual(changedRange('abc','abc'),[3,3]);
+  const inputs=['const limit=3; // <img>','/* line','two */ run("hello\\\"");','😀 : 🥲','# 한국어','x'.repeat(4096)];
+  for (const group of ['c','sql','hash','diff','json']) {
+    let block=false;
+    for(const line of inputs){
+      const result=tokenize(line,group,block);block=result.block;
+      assert.equal(result.tokens.map(([,text])=>text).join(''),line);
+    }
+  }
+});
 test('diff preview renders markup as text and shows hunk ranges and truncation notice',()=>{
   const root='app/src/main/assets/web/',dom=new JSDOM(fs.readFileSync(root+'index.html','utf8'),{url:'https://appassets.androidplatform.net',runScripts:'outside-only'});
   try{
-    const w=dom.window;w.eval(fs.readFileSync(root+'ui-core.js','utf8'));
-    const app=fs.readFileSync(root+'app.js','utf8'),start=app.indexOf('  function showFileDiff(before, after) {'),end=app.indexOf('\n  async function previewChange',start);
-    w.eval('const C=window.UiCore,$=id=>document.getElementById(id),t=text=>text,selectedChange=null;function node(tag,text,cls){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;}\n'+app.slice(start,end)+'\nwindow.previewTest=showFileDiff;');
+    const w=dom.window;
+    w.eval(fs.readFileSync(root+'code-review.js','utf8'));
+    const node = (tag, text, cls) => {
+      const el = w.document.createElement(tag);
+      if (text != null) el.textContent = text;
+      if (cls) el.className = cls;
+      return el;
+    };
+    const review = w.MobileCodeReview.create({$:id=>w.document.getElementById(id), t:text=>text, node,
+      button:(label, run, cls) => { const b=node('button',label,cls); b.onclick=run; return b; }});
+    w.previewTest = (before, after) => review.preview(C.fileDiff(before, after));
     w.previewTest('before\n','<img src=x onerror=alert(1)>\n');
     const box=w.document.getElementById('change-diff');assert.equal(box.querySelector('img'),null);assert.match(box.textContent,/@@ -1,1 \+1,1 @@/);assert.match(box.textContent,/<img src=x onerror=alert\(1\)>/);
     w.previewTest(Array(6000).fill('before').join('\n'),Array(6000).fill('after').join('\n'));
     assert.ok(box.querySelector('.diff-removed'));assert.ok(box.querySelector('.diff-added'));assert.match(box.textContent,/일부 변경 내용은 생략/);assert.match(box.textContent,/간략히 비교/);
     w.previewTest('no newline','no newline\n');assert.match(box.textContent,/마지막 줄에 줄바꿈 없음/);
+    let clicked;
+    review.preview(C.fileDiff('line 1\nline 2\n','line 1\nline 3\n'),line=>{clicked=line;});
+    w.document.getElementById('review-split').click();
+    assert.equal(w.localStorage.getItem('review-split'),'on');
+    assert.equal(box.querySelector('.diff-added strong').textContent,'3');
+    box.querySelector('.diff-added .diff-note-button').click();
+    assert.equal(clicked.kind,'+');assert.equal(clicked.newLine,2);
+    review.reset();
+    assert.equal(w.document.getElementById('review-toolbar').hidden,true);
+    assert.equal(box.textContent,'');
   }finally{dom.window.close();}
 });

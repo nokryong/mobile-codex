@@ -18,6 +18,7 @@ import android.widget.Button;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
+import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.*;
 import dev.mobilecodex.app.core.PhoneControlGate;
@@ -26,7 +27,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Explicitly enabled, visible Android automation. No event text logging or background recording. */
 public final class PhoneUseService extends AccessibilityService {
-    private static volatile PhoneUseService instance;
+    private static volatile WeakReference<PhoneUseService> instance = new WeakReference<>(null);
     private final PhoneControlGate gate = new PhoneControlGate();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<CompletableFuture<JSONObject>> pending = ConcurrentHashMap.newKeySet();
@@ -36,18 +37,18 @@ public final class PhoneUseService extends AccessibilityService {
     private FloatingChat floatingChat;
 
     static JSONObject status(Context context) {
-        PhoneUseService service = instance;
+        PhoneUseService service = instance.get();
         boolean connected = service != null, enabled = connected && service.gate.enabled();
         return obj("connected", connected, "enabled", enabled, "floating", connected && service.floatingChat != null && service.floatingChat.visible(), "floatingChatOpen", connected && service.floatingChat != null && service.floatingChat.editing(), "voiceInputActive", VoiceInput.active(), "screenshotsSupported", Build.VERSION.SDK_INT >= 30,
             "status", enabled ? t("휴대폰 제어 켜짐") : connected ? t("접근성 연결됨 · 제어 꺼짐") : t("접근성 권한 필요"));
     }
-    static void closeFloatingForUpdate() { PhoneUseService service = instance; if (service != null && service.floatingChat != null) service.floatingChat.close(); }
+    static void closeFloatingForUpdate() { PhoneUseService service = instance.get(); if (service != null && service.floatingChat != null) service.floatingChat.close(); }
     static void voiceInputChanged() {
-        PhoneUseService service = instance;
+        PhoneUseService service = instance.get();
         if (service != null) { service.invalidate(); if (service.floatingChat != null) service.floatingChat.voiceChanged(); service.changed(); }
     }
     static void showFloatingChat() throws Exception {
-        PhoneUseService service = instance;
+        PhoneUseService service = instance.get();
         if (service == null) throw new IOException(t("접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 연결해 주세요."));
         service.requireUnlocked();
         if (service.floatingChat == null) service.floatingChat = new FloatingChat(service, ((MobileCodexApp) service.getApplication()).engine());
@@ -59,7 +60,7 @@ public final class PhoneUseService extends AccessibilityService {
     }
     /** Only called from the trusted, local settings UI; never exposed as a model tool. */
     static void enableFromUi() throws Exception {
-        PhoneUseService service = instance;
+        PhoneUseService service = instance.get();
         if (service == null) throw new IOException(t("Android 접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 켜 주세요."));
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Main thread required");
         service.requireUnlocked();
@@ -68,7 +69,7 @@ public final class PhoneUseService extends AccessibilityService {
     }
     /** Revocation is synchronous even if Engine's serial I/O queue is occupied. */
     static void stopControl() {
-        PhoneUseService service = instance;
+        PhoneUseService service = instance.get();
         if (service == null) return;
         service.gate.stop();
         service.finishStop(true);
@@ -85,7 +86,7 @@ public final class PhoneUseService extends AccessibilityService {
         };
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else main.post(cleanup);
     }
-    @Override protected void onServiceConnected() { instance = this; gate.stop(); changed(); }
+    @Override protected void onServiceConnected() { instance = new WeakReference<>(this); gate.stop(); changed(); }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (!gate.enabled()) return;
         // Only invalidate references; event contents are neither recorded nor sent to the model.
@@ -99,7 +100,10 @@ public final class PhoneUseService extends AccessibilityService {
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
         gate.stop(); for (CompletableFuture<JSONObject> future : pending) future.completeExceptionally(new IOException(t("접근성 연결이 끊어졌습니다.")));
-        invalidate(); removeStopButton(); if (floatingChat != null) { floatingChat.close(); floatingChat = null; } if (instance == this) instance = null; changed();
+        invalidate(); removeStopButton(); if (floatingChat != null) { floatingChat.close(); floatingChat = null; }
+        WeakReference<PhoneUseService> current = instance;
+        if (current.get() == this) current.clear();
+        changed();
     }
     private void changed() {
         if (getApplication() instanceof MobileCodexApp app) app.engine().phoneStateChanged();
@@ -166,7 +170,7 @@ public final class PhoneUseService extends AccessibilityService {
     }
     static JSONObject execute(Context context, String tool, JSONObject args) throws Exception {
         if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, status(context).toString());
-        PhoneUseService service = instance;
+        PhoneUseService service = instance.get();
         if (service == null) throw new IOException(t("접근성 서비스가 연결되어 있지 않습니다. 설정 → 도구 → 접근성 설정을 열어 주세요."));
         long ticket = service.gate.ticket(); CompletableFuture<JSONObject> future = new CompletableFuture<>();
         service.pending.add(future);
@@ -216,7 +220,7 @@ public final class PhoneUseService extends AccessibilityService {
         }
         capture(captured, ticket, future);
     }
-    @android.annotation.TargetApi(30)
+    @androidx.annotation.RequiresApi(30)
     private void capture(PhoneScreen captured, long ticket, CompletableFuture<JSONObject> future) {
         takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult result) {

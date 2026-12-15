@@ -18,7 +18,9 @@ public class SessionStore {
     private final Path file, backup;
     private State state;
     private byte[] expected;
-    private JSONArray loaded = new JSONArray();
+    // The engine owns the live JSON tree. Keep only the verified bytes needed to detect
+    // external changes and make recovery copies, without a second full in-memory history.
+    private int verifiedCount = -1;
     private String candidateSha = "";
     private int candidateCount;
 
@@ -28,14 +30,16 @@ public class SessionStore {
         refreshCandidate();
     }
     private void load() {
-        loaded = new JSONArray(); expected = null;
+        verifiedCount = -1; expected = null;
         if (Files.notExists(file)) { state = State.MISSING; return; }
         try { expected = Files.readAllBytes(file); }
         catch (IOException error) { state = State.READ_FAILED; return; }
-        try { loaded = parse(expected); state = State.LOADED; }
+        try { verifiedCount = parse(expected).length(); state = State.LOADED; }
         catch (IOException error) { state = State.PARSE_FAILED; }
     }
-    public synchronized JSONArray sessions() throws IOException { return parse(loaded.toString().getBytes(StandardCharsets.UTF_8)); }
+    public synchronized JSONArray sessions() throws IOException {
+        return verifiedCount < 0 ? new JSONArray() : parse(expected);
+    }
     public synchronized boolean recoveryRequired() { return state == State.READ_FAILED || state == State.PARSE_FAILED; }
     public synchronized JSONObject status() {
         JSONObject result = obj("state", state.name().toLowerCase(java.util.Locale.ROOT), "recoveryRequired", recoveryRequired());
@@ -44,7 +48,7 @@ public class SessionStore {
     }
     private void refreshCandidate() {
         candidateSha = ""; candidateCount = 0;
-        try { byte[] bytes = candidate(); candidateSha = digest(bytes); candidateCount = parse(bytes).length(); }
+        try { Candidate value = candidate(); candidateSha = value.sha256(); candidateCount = value.count(); }
         catch (IOException ignored) { }
     }
     private static JSONArray parse(byte[] bytes) throws IOException {
@@ -69,12 +73,15 @@ public class SessionStore {
     private byte[] envelope(byte[] bytes) throws IOException {
         return obj("sha256", digest(bytes), "sessions", new String(bytes, StandardCharsets.UTF_8)).toString().getBytes(StandardCharsets.UTF_8);
     }
-    private byte[] candidate() throws IOException {
+    private record Candidate(byte[] bytes, String sha256, int count) {}
+    private Candidate candidate() throws IOException {
         try {
             JSONObject saved = new JSONObject(new String(Files.readAllBytes(backup), StandardCharsets.UTF_8));
             byte[] bytes = saved.getString("sessions").getBytes(StandardCharsets.UTF_8);
-            if (!digest(bytes).equals(saved.getString("sha256"))) throw new IOException("Backup checksum mismatch");
-            parse(bytes); return bytes;
+            String sha = digest(bytes);
+            if (!sha.equals(saved.getString("sha256"))) throw new IOException("Backup checksum mismatch");
+            int count = verifiedCount >= 0 && Arrays.equals(bytes, expected) ? verifiedCount : parse(bytes).length();
+            return new Candidate(bytes, sha, count);
         } catch (Exception error) { throw new IOException("No verified session recovery candidate", error); }
     }
     protected void writeSynced(Path path, byte[] bytes) throws IOException {
@@ -100,20 +107,22 @@ public class SessionStore {
     public synchronized void save(JSONArray value) throws IOException {
         if (recoveryRequired()) throw new IOException("Session recovery is required before saving");
         checkUnchanged();
-        byte[] next = value.toString().getBytes(StandardCharsets.UTF_8); parse(next);
+        byte[] next = value.toString().getBytes(StandardCharsets.UTF_8);
+        int count = parse(next).length();
         // Before replacing current, preserve the verified current bytes. A corrupt
         // current can never reach this step or overwrite the good candidate.
         if (expected != null) atomic(backup, envelope(expected));
         atomic(file, next);
-        expected = next; loaded = parse(next); state = State.LOADED;
+        expected = next; verifiedCount = count; state = State.LOADED;
         // A failure refreshing the candidate still leaves the committed current
         // and the previous verified candidate intact.
         try { atomic(backup, envelope(next)); } catch (IOException ignored) { }
         refreshCandidate();
     }
     public synchronized JSONArray recover(String sha256) throws IOException {
-        byte[] bytes = candidate();
-        if (!digest(bytes).equals(sha256)) throw new IOException("Recovery candidate changed");
+        Candidate value = candidate();
+        if (!value.sha256().equals(sha256)) throw new IOException("Recovery candidate changed");
+        byte[] bytes = value.bytes();
         // Explicit caller consent is required because an older candidate may
         // contain conversations deleted since that snapshot. Preserve evidence.
         if (!Files.notExists(file)) {

@@ -299,7 +299,7 @@ public final class LinuxRuntime implements AutoCloseable {
     }
     private boolean hasFiles() { return Files.exists(rootfs.toPath(), LinkOption.NOFOLLOW_LINKS); }
     private boolean supported() {
-        if (manifest == null || Build.VERSION.SDK_INT < 29) return false;
+        if (manifest == null) return false;
         boolean arm64 = Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a");
         return arm64 && nativeFile("libproot.so").isFile() && nativeFile("libproot_loader.so").isFile();
     }

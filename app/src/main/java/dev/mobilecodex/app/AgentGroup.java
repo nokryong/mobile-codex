@@ -79,6 +79,10 @@ final class AgentGroup {
     // code, e-mail addresses, @file:/@app: tokens and paths never call a participant.
     static String mask(String text) {
         StringBuilder out = new StringBuilder(text == null ? "" : text);
+        // A quoted mention is context, never a new instruction to call another participant.
+        // Mask quote lines first so an unmatched fence inside one cannot hide the user's reply.
+        Matcher quotes = Pattern.compile("(?m)^[ \\t]*>[^\\r\\n]*").matcher(out);
+        while (quotes.find()) for (int i = quotes.start(); i < quotes.end(); i++) out.setCharAt(i, ' ');
         Matcher fenced = Pattern.compile("```[\\s\\S]*?(?:```|$)").matcher(out);
         while (fenced.find()) for (int i = fenced.start(); i < fenced.end(); i++) out.setCharAt(i, ' ');
         Matcher inline = Pattern.compile("`[^`\\r\\n]*`").matcher(out);

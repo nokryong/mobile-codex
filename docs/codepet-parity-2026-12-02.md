@@ -1,5 +1,7 @@
 # CodePet parity review (2026-12-02)
 
+For the follow-up review against CodePet 1.8.20, see the [Mobile Codex 0.6.0 comparison](codepet-review-0.6.0.md). The milestones and remaining work below describe the earlier baseline.
+
 Source: [CodePet main](https://github.com/nokryong/CodePet/tree/dd174c8de850da016f3aa5258608a94c24626536), compared with [Mobile-codex 0.4.5 baseline](https://github.com/nokryong/mobile-codex/tree/ba230ee097420c3e80917259c11f4e25449dfbe7).
 Implement equivalent behavior rather than copying Electron code or bypassing Android's workspace grants.
 

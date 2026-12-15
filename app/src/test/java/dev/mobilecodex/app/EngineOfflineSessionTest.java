@@ -678,6 +678,49 @@ public class EngineOfflineSessionTest {
         assertEquals(0, handle(restarted, "state", new JSONObject()).getInt("pendingDeletionCount"));
         restarted.io.shutdownNow();
     }
+    @Test public void libraryPersistsAndJumpsToBoundedHistoryWithoutStartingCodex() throws Exception {
+        JSONArray messages = new JSONArray();
+        for (int i = 0; i < 125; i++) messages.put(obj("id", "m" + i, "role", "assistant", "text", "reply " + i));
+        File file = new File(context.getFilesDir(), "sessions.json");
+        dev.mobilecodex.app.core.Utf8Files.write(file.toPath(),
+            array(obj("id", "saved", "title", "Long", "workspaceKey", "", "messages", messages)).toString());
+        Engine engine = new Engine(context);
+        try {
+            handle(engine, "chat.resume", obj("id", "saved"));
+            handle(engine, "chat.pin", obj("id", "saved", "enabled", true));
+            handle(engine, "chat.bookmark", obj("id", "saved", "messageId", "m22", "note", "decision", "enabled", true));
+            handle(engine, "chat.followUp", obj("id", "saved", "messageId", "m22", "enabled", true));
+            JSONObject page = handle(engine, "chat.locate", obj("threadId", "saved", "messageId", "m22"));
+            assertEquals(40, page.getJSONArray("messages").length());
+            assertEquals("m22", page.getJSONArray("messages").getJSONObject(20).getString("id"));
+            assertEquals("m41", page.getJSONObject("messageHistory").getString("afterId"));
+            JSONObject next = handle(engine, "chat.locate", obj("threadId", "saved", "messageId", "m41", "after", true));
+            assertEquals("m42", next.getJSONArray("messages").getJSONObject(0).getString("id"));
+            assertThrows(Exception.class, () -> handle(engine, "chat.locate", obj("threadId", "other", "messageId", "m22")));
+            handle(engine, "chat.archive", obj("id", "saved", "enabled", true));
+            assertEquals("", handle(engine, "state", obj()).getString("threadId"));
+            assertEquals(0, handle(engine, "chat.search", obj("query", "decision")).getJSONArray("hits").length());
+            assertEquals(0, handle(engine, "chat.search", obj("mode", "pending")).getJSONArray("hits").length());
+            assertEquals(0, handle(engine, "state", obj()).getJSONArray("sessions").getJSONObject(0).getInt("pendingFollowUps"));
+            assertThrows(Exception.class, () -> handle(engine, "chat.resume", obj("id", "saved")));
+        } finally { engine.io.shutdownNow(); }
+        Engine reopened = new Engine(context);
+        try {
+            assertEquals(1, handle(reopened, "chat.search", obj("mode", "archive")).getJSONArray("hits").length());
+            handle(reopened, "chat.archive", obj("id", "saved", "enabled", false));
+            JSONObject state = handle(reopened, "chat.resume", obj("id", "saved"));
+            assertTrue(state.getJSONArray("sessions").getJSONObject(0).getBoolean("pinned"));
+            assertEquals("m22", state.getJSONArray("savedMessageIds").getString(0));
+            assertFalse(state.toString().contains("decision"));
+            assertEquals(1, state.getJSONArray("sessions").getJSONObject(0).getInt("pendingFollowUps"));
+            assertEquals(1, handle(reopened, "chat.search", obj("mode", "pending")).getJSONArray("hits").length());
+            handle(reopened, "chat.followUp", obj("id", "saved", "messageId", "m22", "enabled", false));
+            assertEquals(0, handle(reopened, "chat.search", obj("mode", "pending")).getJSONArray("hits").length());
+            assertEquals(1, handle(reopened, "chat.search", obj("mode", "saved", "query", "decision")).getJSONArray("hits").length());
+            assertEquals("m85", state.getJSONArray("messages").getJSONObject(0).getString("id"));
+            assertFalse(state.getBoolean("ready"));
+        } finally { reopened.io.shutdownNow(); }
+    }
     @Test public void snapshotIsBoundedAndHistoryPagesChronologicallyWithoutChangingStoredMessages() throws Exception {
         JSONArray messages = new JSONArray();
         for (int i = 0; i < 85; i++) messages.put(obj("id", "m" + i, "role", "user", "text", "message " + i));

@@ -25,19 +25,16 @@ public final class CodexNotificationReceiver extends BroadcastReceiver {
         String message = intent.getStringExtra("message");
         String approvalId = intent.getStringExtra("approvalId");
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL, t("Codex 작업 알림"), NotificationManager.IMPORTANCE_HIGH);
-            channel.enableVibration(prefs.getBoolean("vibration", true));
-            channel.setVibrationPattern(new long[]{0, 180, 100, 180});
-            manager.createNotificationChannel(channel);
-        }
+        NotificationChannel channel = new NotificationChannel(CHANNEL, t("Codex 작업 알림"), NotificationManager.IMPORTANCE_HIGH);
+        if (prefs.getBoolean("vibration", true)) channel.setVibrationPattern(new long[]{0, 180, 100, 180});
+        else channel.enableVibration(false);
+        manager.createNotificationChannel(channel);
         Intent openIntent = new Intent(context, MainActivity.class).setAction(ACTION)
             .putExtra("threadId", threadId).putExtra("approvalId", approvalId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent open = PendingIntent.getActivity(context, (threadId + approvalId).hashCode(), openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(context, CHANNEL) : new Notification.Builder(context);
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL);
         builder.setSmallIcon(R.drawable.notification_icon).setContentTitle(title == null ? t("Mobile Codex") : title)
             .setContentText(message == null ? "" : message).setContentIntent(open).setAutoCancel(true);
-        if (Build.VERSION.SDK_INT < 26 && prefs.getBoolean("vibration", true)) builder.setVibrate(new long[]{0, 180, 100, 180});
         int id = Math.abs((threadId + approvalId + kind).hashCode());
         manager.notify(id == 0 ? 1001 : id, builder.build());
     }

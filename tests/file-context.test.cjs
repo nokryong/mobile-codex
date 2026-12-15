@@ -31,6 +31,57 @@ async function showFile(ui, path = 'test.md') {
   ui.d.getElementById('files-toggle').click(); await tick();
   [...ui.d.querySelectorAll('.file-row')].find(row => row.textContent.includes(path)).click(); await tick();
 }
+const contentEntry = {path:'src/view.md',line:2,column:3,sha256:'current',snippet:'😀 foo<img>',offset:3,length:3};
+async function enterTextSearch(ui) {
+  await tick(); ui.d.getElementById('files-toggle').click(); await tick();
+  ui.d.getElementById('file-text-mode').click(); await tick();
+  const input = ui.d.getElementById('file-query');
+  input.value = 'foo'; input.dispatchEvent(new ui.w.Event('input'));
+  return input;
+}
+test('contents search is explicit, literal, and selects exactly the match after a CRLF', async () => {
+  const ui = setup({
+    'files.list':() => ({entries:[]}),
+    'files.searchText':() => ({entries:[contentEntry], scanned:2, skipped:1}),
+    'files.read':() => ({path:contentEntry.path, content:'first\r\n😀 foo<img>', sha256:'current'}),
+  });
+  const input = await enterTextSearch(ui);
+  input.dispatchEvent(new ui.w.KeyboardEvent('keydown',{key:'Enter',isComposing:true}));
+  await tick(); assert.equal(ui.calls.some(m => m.action === 'files.searchText'), false);
+  input.dispatchEvent(new ui.w.KeyboardEvent('keydown',{key:'Enter'})); await tick();
+  assert.equal(ui.calls.find(m => m.action === 'files.searchText').args.workspaceKey,'A');
+  assert.equal(ui.d.querySelector('.file-hit mark').textContent,'foo');
+  assert.equal(ui.d.querySelector('.file-hit img'),null);
+  ui.d.querySelector('.file-hit').click(); await tick();
+  const editor = ui.d.getElementById('editor');
+  assert.equal(editor.value.slice(editor.selectionStart, editor.selectionEnd),'foo');
+});
+test('editing, stopping or switching workspaces cancels a scan and discards delayed snippets', async () => {
+  for (const action of ['edit','stop','switch','close']) {
+    const pending = deferred(), ui = setup({'files.list':()=>({entries:[]}), 'files.searchText':()=>pending.promise});
+    const input = await enterTextSearch(ui);
+    ui.d.getElementById('file-search-submit').click(); await tick();
+    const request = ui.calls.find(m => m.action === 'files.searchText');
+    if (action === 'edit') { input.value='next'; input.dispatchEvent(new ui.w.Event('input')); }
+    if (action === 'stop') ui.d.getElementById('file-search-stop').click();
+    if (action === 'switch') ui.switchTo('B');
+    if (action === 'close') ui.d.getElementById('file-close').click();
+    await tick();
+    assert.equal(ui.calls.find(m => m.action === 'files.cancelSearch').args.requestId, request.args.requestId);
+    pending.resolve({entries:[contentEntry]}); await tick();
+    assert.equal(ui.d.querySelector('.file-hit'),null);
+    assert.equal(ui.d.getElementById('file-search-stop').hidden,true);
+  }
+});
+test('a file changed since the search opens without an obsolete selection', async () => {
+  const ui = setup({'files.list':()=>({entries:[]}), 'files.searchText':()=>({entries:[contentEntry]}),
+    'files.read':()=>({path:contentEntry.path,content:'one\ntwo more words',sha256:'updated'})});
+  await enterTextSearch(ui); ui.d.getElementById('file-search-submit').click(); await tick();
+  ui.d.querySelector('.file-hit').click(); await tick();
+  const editor = ui.d.getElementById('editor');
+  assert.equal(editor.value,'one\ntwo more words');
+  assert.equal(editor.selectionStart, editor.selectionEnd);
+});
 for (const operation of ['rename', 'move']) test(`editor ${operation} preserves unsaved text and its original version for the next save`, async () => {
   let path = 'test.md', content = 'disk text', sha256 = 'original-hash';
   const ui = setup({

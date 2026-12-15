@@ -57,6 +57,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
         String path = uri.getPath();
         if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || path == null
                 || !(path.equals("/index.html") || path.equals("/app.css") || path.equals("/visual-system.css") || path.equals("/spacing.css")
+                || path.equals("/chat-library.js") || path.equals("/chat-library.css") || path.equals("/code-review.js")
+                || path.equals("/work-log.js") || path.equals("/text-find.js")
                 || path.equals("/app.js") || path.equals("/ui-core.js") || path.equals("/translations.js") || path.equals("/locale.js") || path.equals("/agents-ui.js") || path.equals("/agents.css") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/reports.js"))) {
             return deniedResponse();
         }
@@ -96,7 +98,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private AlertDialog approvalDialog;
     private String approvalId = "", exportId = "";
     private String pendingPickerId, pendingSkillId;
-    private static final int IMPORT_PROJECTS = 39, EXPORT_PROJECTS = 40;
+    private static final int IMPORT_PROJECTS = 39, EXPORT_PROJECTS = 40, EXPORT_CHAT = 41;
+    private String pendingChatExport;
     private String pendingProjectRequest, pendingProjectExport;
     private String pendingImageId;
     private String reconnectProjectKey = "", pendingAttachmentRequest, attachmentDraftKey, exportAttachmentId;
@@ -129,7 +132,10 @@ public final class MainActivity extends Activity implements Engine.Ui {
         updates = ((MobileCodexApp) getApplication()).updates();
         if (savedInstanceState != null) { exportId = savedInstanceState.getString("exportId", ""); pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
         // Request IDs belong to the old WebView. A recreated page must start a new import preview.
-        if (savedInstanceState != null) { pendingProjectExport = savedInstanceState.getString("projectExport"); }
+        if (savedInstanceState != null) {
+            pendingProjectExport = savedInstanceState.getString("projectExport");
+            pendingChatExport = savedInstanceState.getString("chatExport");
+        }
         if (savedInstanceState != null) pendingImageId = savedInstanceState.getString("imageId");
         if (savedInstanceState != null) {
             reconnectProjectKey = savedInstanceState.getString("reconnectProjectKey", "");
@@ -221,8 +227,18 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(), new ByteArrayInputStream(new byte[0]));
     }
     @Override protected void onStart() { super.onStart(); syncLiveAudio(); if (loaded) engine.attach(this); engine.unobserve(this); }
-    @Override protected void onResume() { super.onResume(); AppLanguage.configure(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); updates.checkAutomatically(); if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
-    @Override protected void onPause() { foreground = false; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
+    @Override protected void onResume() {
+        super.onResume(); AppLanguage.configure(this); applyTextSize(); foreground = true;
+        requestNotificationPermissionIfNeeded(); event("notifications.changed", obj());
+        event("updates.changed", updates.snapshot()); updates.checkAutomatically();
+        if (loaded) { engine.attach(this); engine.restoreAccount(); }
+        event("voice.changed", obj()); resumeLivePermission();
+    }
+    @Override protected void onPause() {
+        foreground = false;
+        if (dictation != null && !dictation.waitingPermission()) dictation.cancel();
+        super.onPause();
+    }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleNotificationIntent(intent); }
     private void handleNotificationIntent(Intent intent) {
         if (intent != null && UsageWidgetProvider.OPEN.equals(intent.getAction())) {
@@ -251,6 +267,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         out.putString("exportAttachmentId", exportAttachmentId);
         out.putString("imageId", pendingImageId);
         out.putString("projectExport", pendingProjectExport);
+        out.putString("chatExport", pendingChatExport);
         out.putString("skillId", pendingSkillId); out.putString("exportId", exportId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy() {
@@ -401,7 +418,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
             if ("live.audio".equals(name) && "ended".equals(data.optString("phase")) && liveAudioKey.equals(data.optString("key"))) endLiveAudio();
             if ("live.event".equals(name) && liveAudioKey.equals(data.optString("key"))
                 && Set.of("thread/realtime/closed", "thread/realtime/error").contains(data.optString("method"))) endLiveAudio();
-            if ("state".equals(name)) getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).commit();
             String script = "window.mobileCodexEvent(" + JSONObject.quote(name) + "," + data + ");";
             if (loaded) web.evaluateJavascript(script, null); else pendingUiEvents.addLast(script);
         });
@@ -427,6 +443,15 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (approvalId.equals(approval.id) && approvalDialog != null) approvalDialog.dismiss();
             }));
         });
+    }
+    private void persistFolderAccess(Intent result, Uri uri, boolean allowWrite) {
+        int granted = result.getFlags();
+        if ((granted & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
+            throw new SecurityException(t("선택한 폴더의 읽기 권한을 받지 못했습니다. 폴더를 다시 선택해 주세요."));
+        if (allowWrite && (granted & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0)
+            getContentResolver().takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        else getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
     private void chooseFolder(String id, String projectKey) {
         if (pendingPickerId != null) { respond(id, null, new IllegalStateException(t("폴더 선택이 진행 중입니다."))); return; }
@@ -463,9 +488,52 @@ public final class MainActivity extends Activity implements Engine.Ui {
             pendingProjectRequest = null; pendingProjectExport = null; respond(id, null, e);
         }
     }
-    @SuppressLint("WrongConstant") // URI grant flags are explicitly masked to the two accepted constants.
+    private void chooseChatFile(String requestId, String thread) {
+        if (pendingChatExport != null) {
+            respond(requestId, null, new IllegalStateException(t("파일 선택이 진행 중입니다.")));
+            return;
+        }
+        pendingChatExport = thread;
+        try {
+            // Do not send the chat title or text to a document provider before selection.
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/markdown")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "mobile-codex-chat.md"), EXPORT_CHAT);
+            respond(requestId, obj("opened", true), null);
+        } catch (Exception e) {
+            pendingChatExport = null;
+            respond(requestId, null, e);
+        }
+    }
+
+    private void writeChatFile(String thread, Uri uri) {
+        engine.io.execute(() -> {
+            try {
+                if (!"content".equals(uri.getScheme())) throw new java.io.IOException();
+                ChatTranscript transcript = engine.transcript(thread);
+                new Thread(() -> {
+                    try (var out = getContentResolver().openOutputStream(uri, "wt")) {
+                        transcript.writeTo(out);
+                    } catch (Exception failure) {
+                        event("notice", obj("message", t("대화를 파일로 저장하지 못했습니다.")));
+                        return;
+                    }
+                    event("notice", obj("message", t("대화를 Markdown 파일로 저장했습니다.")));
+                }, "chat-export").start();
+            } catch (Exception failure) {
+                event("notice", obj("message", t("대화를 파일로 저장하지 못했습니다.")));
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == EXPORT_CHAT) {
+            String thread = pendingChatExport;
+            pendingChatExport = null;
+            if (thread != null && result == RESULT_OK && data != null && data.getData() != null)
+                writeChatFile(thread, data.getData());
+            return;
+        }
         if (request == IMPORT_PROJECTS || request == EXPORT_PROJECTS) {
             String id = pendingProjectRequest, cacheName = pendingProjectExport;
             pendingProjectRequest = null; pendingProjectExport = null;
@@ -556,8 +624,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
             if (result != RESULT_OK || data == null || data.getData() == null) { respond(id, obj("cancelled", true), null); return; }
             Uri uri = data.getData();
             try {
-                int flags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
-                getContentResolver().takePersistableUriPermission(uri, flags);
+                persistFolderAccess(data, uri, false);
                 engine.io.execute(() -> { try { characterPacks.setTree(uri); respond(id, characterPacks.refresh(), null); } catch (Exception e) { respond(id, null, e); } });
             } catch (Exception e) { respond(id, null, e); }
         } else if (request == PICK_FOLDER) {
@@ -566,8 +633,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
             if (result != RESULT_OK || data == null || data.getData() == null) { respond(id, obj("cancelled", true), null); return; }
             Uri uri = data.getData();
             try {
-                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                getContentResolver().takePersistableUriPermission(uri, flags);
+                persistFolderAccess(data, uri, true);
                 engine.io.execute(() -> {
                     try {
                         JSONObject workspace = engine.selectProjectFolder(uri, projectKey); respond(id, workspace, null);
@@ -733,18 +799,27 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         notificationPreferences.edit().putBoolean("permissionAsked", true).apply();
                         runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 41));
                     }
-                    if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager.class).deleteNotificationChannel(CodexNotificationReceiver.CHANNEL);
+                    getSystemService(NotificationManager.class).deleteNotificationChannel(CodexNotificationReceiver.CHANNEL);
                     respond(id, obj("enabled", enabled, "vibration", vibration), null); return;
                 }
                 if (action.equals("notifications.openSettings")) {
                     runOnUiThread(() -> {
                         try {
-                            Intent settings = Build.VERSION.SDK_INT >= 26
-                                ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
-                                : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:" + getPackageName()));
+                            Intent settings = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
                             startActivity(settings); respond(id, obj("ok", true), null);
                         } catch (Exception e) { respond(id, null, e); }
                     }); return;
+                }
+                if (action.equals("updates.notes")) {
+                    StringBuilder notes = new StringBuilder();
+                    try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                            getAssets().open("legal/release.md"), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null && notes.length() < 24000)
+                            notes.append(line).append('\n');
+                    } catch (java.io.FileNotFoundException missing) { /* A development build may have no release notes yet. */ }
+                    respond(id, obj("notes", notes.toString()), null); return;
                 }
                 if (action.equals("updates.state")) { respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.configure")) { updates.configure(args.getString("repository"), args.optBoolean("prereleases", true)); respond(id, updates.snapshot(), null); return; }
@@ -873,6 +948,10 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     }); return;
                 }
                 if (action.equals("files.pick")) { String key = args.optString("projectKey", ""); runOnUiThread(() -> chooseFolder(id, key)); return; }
+                if (action.equals("ui.chat.export")) {
+                    String thread = args.getString("id");
+                    runOnUiThread(() -> chooseChatFile(id, thread)); return;
+                }
                 if (action.equals("ui.projects.importFile")) { runOnUiThread(() -> chooseProjectFile(id, null)); return; }
                 if (action.equals("ui.projects.exportFile")) {
                     String content = args.getString("content");

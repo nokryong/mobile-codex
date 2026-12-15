@@ -5,8 +5,8 @@
   const LEGACY_PRO_MODEL = 'chatgpt-web:gpt-6-pro', LEGACY_PRO_LABEL = 'GPT-6-Pro';
   const $ = id => document.getElementById(id), C = window.UiCore;
   const pending = new Map(), requestQueue = new Map();
-  let agentUi = null;
-  let queueSignature='', queueSteerNow=false, queueRequest=null, codexClockReceivedAt=0;
+  let agentUi = null, library = null, reading = null, codeReview = null, workLog = null, textFind = null;
+  let queueSignature='', queueSteerNow=false, queueRequest=null, queueEdit=null, codexClockReceivedAt=0;
   let liveUi = null;
   let reportsUi = null;
   let terminalState = {id:'', revision:-1, running:false, stopping:false}, terminalSending = false;
@@ -17,6 +17,7 @@
   let viewerImages = [], viewerIndex = 0, viewerGroup = null;
   let seq = 0, state = {messages: [], sessions: [], projects: [], models: [], accounts: [], account: {}, authState:'unknown', rateLimits: {}, workspace: {}}, folder = '', openedFile = null, login = null, inputResolve = null, toastTimer, fileSeq = 0, modelKey = '', modelRefreshGeneration = 0, displayedRequest = null, projectMenuFocus = null, projectMenuActionClosing = false;
   let fileContextGeneration = 0, fileReadSeq = 0, fileInputContext = null, searchTimer;
+  let fileTextMode = false, activeFileSearch = '';
   const fileDrafts = new Map();
   let draftContext = {attachments: [], mentions: [], skills: [], consultPro:false}, draftOptions = {model:'', effort:''}, autocomplete = {items: [], index: -1, token: '', type: '', version: 0};
   const handledReceipts = new Set(), handledVoiceReceipts = new Set();
@@ -141,7 +142,8 @@
   function close(id) { $(id).close(); }
   function dismiss(id) {
     if (id === 'report-dialog' && reportsUi) { reportsUi.cancel(); return; }
-    const dirty = (id === 'editor-dialog' && openedFile && $('editor').value !== openedFile.content)
+    const dirty = (id === 'queue-edit-dialog' && queueEdit && $('queue-edit-text').value !== queueEdit.expectedText)
+      || (id === 'editor-dialog' && openedFile && $('editor').value !== openedFile.content)
       || (id === 'config-dialog' && $('config-editor').value !== configOriginal)
       || (id === 'settings-dialog' && instructionsLoaded && $('instructions-editor').value !== instructionsOriginal);
     if (dirty && !confirm(t('저장하지 않은 변경 사항을 닫을까요?'))) return;
@@ -342,19 +344,25 @@
   }
   const queueScope=()=>({expectedThreadId:state.threadId||'',workspaceKey:state.workspace?.key||''});
   const groupBusy=()=>!!state.busy && !!state.agentRun;
+  let queueSwitchPending = false;
   function queueHasContext() {return !!(draftContext.attachments.length||draftContext.skills.length||draftContext.mentions.length||draftContext.consultPro);}
   function renderChatQueue() {
     const rows=Array.isArray(state.queuedMessages)?state.queuedMessages:[];
     const host=$('chat-queue'), list=$('chat-queue-list'), header=$('chat-queue-title'), run=$('chat-queue-run');
     host.hidden=!rows.length;
-    header.textContent=t('대기 메시지 {count}건',{count:rows.length})+(rows.length&&!state.queueArmed?' · '+t('자동 전송 일시 중지'):'');
-    run.hidden=!rows.length||!!state.busy||!!state.proBusy;
-    run.disabled=rows[0]?.status!=='queued'||!!sending;
-    run.textContent=t('대기열 실행');
-    const key=JSON.stringify([state.threadId,state.workspace?.key,rows,L.language()]);
+    header.textContent=t(state.queueArmed?'대기 메시지 {count}건':'{count}건 대기 · 일시 중지됨',{count:rows.length});
+    $('queue-next').textContent = rows[0]?.status === 'queued' ? rows[0].text : rows.length ? t('전송 여부 확인 필요') : '';
+    if (!rows.length && $('queue-dialog').open) close('queue-dialog');
+    run.hidden=!rows.length;
+    run.disabled=queueSwitchPending||!!sending||(!state.queueArmed&&(rows[0]?.status!=='queued'||!!state.proBusy||!!state.busy&&!groupBusy()));
+    run.textContent=state.queueArmed?t('일시 중지'):t('대기열 실행');
+    $('queue-switch').textContent=run.textContent;
+    $('queue-switch').disabled=run.disabled;
+    $('queue-hint').textContent=state.queueArmed?t('편집하거나 순서를 바꾸려면 일시 중지하세요.'):t('자동 전송 일시 중지');
+    const key=JSON.stringify([state.threadId,state.workspace?.key,rows,!!state.queueArmed,L.language()]);
     if(key===queueSignature)return;
     queueSignature=key;list.replaceChildren();
-    for(const row of rows){
+    for(const [index,row] of rows.entries()){
       const item=node('div',null,'chat-queue-row');
       const content=node('span',row.text||'','chat-queue-text');content.title=row.text||'';
       const uncertain=row.status!=='queued';
@@ -366,7 +374,30 @@
         if(key!==queueSignature)return;
         await call('chat.queue.remove',{...scope,id:row.id});
       },'secondary-button');
-      item.append(content,copy,remove);list.append(item);
+      const controls=node('div',null,'queue-controls');
+      if (!uncertain && !state.queueArmed) {
+        const target = {...queueScope(), id:row.id, expectedText:row.text};
+        for (const step of [-1,1]) {
+          const neighbor = rows[index + step];
+          if (!neighbor || neighbor.status !== 'queued') continue;
+          const move = button('', async () => {
+            if (key !== queueSignature) return;
+            await call('chat.queue.move',{...target, step, neighborId:neighbor.id});
+          }, 'icon-button queue-move');
+          move.title = step === -1 ? t('위로 이동') : t('아래로 이동');
+          move.setAttribute('aria-label',move.title); move.append(icon(step === -1 ? 'up' : 'down'));
+          controls.append(move);
+        }
+        controls.append(button(t('편집'), () => {
+          if (key !== queueSignature) return;
+          queueEdit = target;
+          $('queue-edit-text').value = row.text;
+          show('queue-edit-dialog'); $('queue-edit-text').focus();
+        },'secondary-button'));
+      }
+      controls.append(copy,remove);
+      item.classList.toggle('editable', !uncertain && !state.queueArmed);
+      item.append(content,controls);list.append(item);
     }
   }
   function formatWorkClock(ms) {
@@ -403,7 +434,13 @@
     const choices = [...$('composer-add-menu').querySelectorAll('button:not(:disabled)')];
     (last ? choices.at(-1) : choices[0])?.focus();
   }
-  function scrollLatest() { following = true; $('chat-scroll').scrollTop = $('chat-scroll').scrollHeight; historyView.top = $('chat-scroll').scrollTop; $('jump-latest').hidden = true; }
+  function scrollLatest() {
+    if (reading) finishReading(true);
+    following = true;
+    $('chat-scroll').scrollTop = $('chat-scroll').scrollHeight;
+    historyView.top = $('chat-scroll').scrollTop;
+    $('jump-latest').hidden = true;
+  }
   function updateComposerExpansion() { syncComposerExpansion(); sizeComposer(); }
   function syncComposerExpansion() {
     const composer = $('composer');
@@ -539,6 +576,16 @@
     const before = original.slice(0, start).replace(/@[^\s@#$]*$/, '@' + id);
     field.value = before + ' ' + original.slice(field.selectionEnd).replace(/^ /, ''); field.selectionStart = field.selectionEnd = before.length + 1;
     hideAutocomplete(); saveDraft(); sizeComposer(); updateSend(); field.focus();
+  }
+  function addParticipant(id) {
+    const field = $('prompt');
+    if (field.disabled || field.readOnly || !agentUi?.mentionChoices('').some(p => p.id === id)) return;
+    const prefix = '@' + id;
+    const value = field.value === prefix || field.value.startsWith(prefix + ' ') ? field.value : prefix + ' ' + field.value;
+    if (value.length > field.maxLength) { toast(t('초안이 너무 깁니다. 내용을 줄여 주세요.')); return; }
+    field.value = value;
+    hideAutocomplete(); saveDraft(); sizeComposer(); updateSend();
+    field.focus(); field.setSelectionRange(value.length,value.length);
   }
   function hideAutocomplete() {
     autocomplete = {...autocomplete, version:autocomplete.version + 1, items:[], index:-1};
@@ -720,6 +767,34 @@
     $('update-clear').hidden = !value.ready && !value.hasDownload; $('update-clear').disabled = busy;
   }
   async function loadUpdates() { try { drawUpdates(await call('updates.state')); } catch(error) { $('update-status').textContent = error.message; } }
+  // Only the bundled notes use our bilingual outline. Remote release bodies remain literal text.
+  let bundledNotes;
+  async function showInstalledNotes() {
+    const box = $('installed-notes');
+    if (!$('installed-changes').open) return;
+    box.textContent = t('불러오는 중…');
+    try {
+      bundledNotes ??= ((await call('updates.notes')).notes || '').replace(/\r\n?/g, '\n');
+      const language = L.language() === 'ko' ? '한국어' : 'English';
+      const section = bundledNotes.split(/^## /m).find(part => part.startsWith(language + '\n'));
+      const lines = section ? section.split('\n').slice(1) : bundledNotes.split('\n');
+      const content = document.createDocumentFragment();
+      let list;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        if (line.startsWith('- ')) {
+          if (!list) { list = node('ul'); content.append(list); }
+          list.append(node('li',line.slice(2)));
+        } else {
+          list = null;
+          content.append(line.startsWith('### ') ? node('h4',line.slice(4)) : node('p',line));
+        }
+      }
+      if (!content.childNodes.length) content.append(node('p', t('이 빌드에 포함된 릴리즈 노트가 없습니다.')));
+      box.replaceChildren(content);
+    } catch (error) { box.textContent = error.message; }
+  }
+  $('installed-changes').addEventListener('toggle',showInstalledNotes);
   async function updateAction(action) {
     if (updateRequestPending) return;
     updateRequestPending = true; drawUpdates(updateState);
@@ -871,7 +946,7 @@
       toast(t('클립보드에 복사하지 못했습니다.'));
     }
   }
-  function codeCard(lang, codeText) {
+  function codeCard(lang, codeText, streaming) {
     const card = node('div', null, 'code-card');
     const head = node('div', null, 'code-head');
     const langSpan = node('span', (lang || 'code').trim().toLowerCase(), 'code-lang');
@@ -880,7 +955,9 @@
     copy.prepend(icon('copy'));
     head.append(langSpan, copy);
     const pre = node('pre');
-    pre.append(node('code', codeText));
+    const code = node('code', codeText);
+    pre.append(code);
+    codeReview?.wrapCode(pre, code, head, codeText, lang, streaming);
     card.append(head, pre);
     return card;
   }
@@ -1028,7 +1105,7 @@
     blocks.forEach((block,index)=>{
       if(block.type==='code'){
         const widget=state.widgetsEnabled!==false&&!streaming&&block.closed&&block.lang.trim().toLowerCase()==='mobile-widget'?renderMobileWidget(block.content,messageId,index):null;
-        target.append(widget||codeCard(block.lang,block.content));
+        target.append(widget||codeCard(block.lang,block.content,streaming));
       }else renderProseLines(target,block.content);
     });
   }
@@ -1090,6 +1167,12 @@
   }
   function historySnapshot(next, changedThread) {
     const incoming = next.messages || [], meta = next.messageHistory;
+    if (changedThread && reading) finishReading(false);
+    if (reading?.afterId) {
+      // Streaming state describes the tail, not the historical page currently on screen.
+      reading.latest = {messages:incoming, messageHistory:meta};
+      return {...next, messages:state.messages, messageHistory:state.messageHistory};
+    }
     const total = Number(meta?.total) || incoming.length;
     const overlap = incoming.length ? (state.messages || []).findIndex(m => m.id === incoming[0].id) : -1;
     const retain = !changedThread && meta && historyView.loaded && total >= historyView.total && overlap >= 0;
@@ -1103,6 +1186,90 @@
       historyStatus();
     }
     return next;
+  }
+  function finishReading(restore) {
+    const view = reading;
+    reading = null;
+    $('reading-location').hidden = $('load-newer').hidden = true;
+    $('messages').querySelector('.search-target')?.classList.remove('search-target');
+    if (restore && view?.afterId && view.threadId === state.threadId) {
+      state = historySnapshot({...state, ...view.latest}, true);
+      drawMessages();
+    }
+  }
+  function revealMessage(id) {
+    const area = $('chat-scroll'), el = [...$('messages').children].find(item => item.dataset.id === id);
+    if (!el) throw new Error(t('이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요.'));
+    el.classList.add('search-target');
+    el.tabIndex = -1;
+    el.focus({preventScroll:true});
+    const offset = Math.min(area.clientHeight / 4, Math.max(8, (area.clientHeight - el.offsetHeight) / 2));
+    area.scrollTop += el.getBoundingClientRect().top - area.getBoundingClientRect().top - offset;
+    historyView.top = area.scrollTop;
+  }
+  async function navigateToResult(hit, current) {
+    const {threadId, messageId} = hit;
+    if (state.threadId !== threadId) await call('chat.resume', {id:threadId});
+    if (!current() || state.threadId !== threadId) return;
+    if (!messageId) {
+      close('library-dialog'); scrollLatest(); nextRequest(); return;
+    }
+    const page = await call('chat.locate', {threadId, messageId});
+    if (!current() || state.threadId !== threadId) return;
+    if (page.threadId !== threadId || !page.messageHistory || !page.messages?.some(m => m.id === messageId))
+      throw new Error(t('이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요.'));
+    const latest = reading?.afterId ? reading.latest : {messages:state.messages, messageHistory:state.messageHistory};
+    finishReading(false);
+    reading = {threadId, messageId, latest, afterId:page.messageHistory.afterId || ''};
+    historyView = {...page.messageHistory, threadId, loaded:true, loading:false, top:0};
+    state = {...state, messages:page.messages, messageHistory:page.messageHistory};
+    following = false;
+    const activity = hit.origin === 'activity';
+    close(activity ? 'activity-dialog' : 'library-dialog');
+    $('back-to-activity').hidden = !activity;
+    $('back-to-results').hidden = activity;
+    historyStatus();
+    $('reading-location').hidden = false;
+    $('load-newer').hidden = !reading.afterId;
+    drawMessages(); revealMessage(messageId);
+    nextRequest();
+  }
+  async function loadNewerMessages() {
+    const view = reading;
+    if (!view?.afterId || view.loading) return;
+    view.loading = true; $('load-newer').disabled = true;
+    try {
+      const result = await call('chat.locate', {threadId:view.threadId, messageId:view.afterId, after:true});
+      if (view !== reading || state.threadId !== result.threadId) return;
+      if (!result.messages?.length || !result.messageHistory) throw new Error(t('이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요.'));
+      const ids = new Set(state.messages.map(m => m.id));
+      state.messages = [...state.messages, ...result.messages.filter(m => !ids.has(m.id))];
+      view.afterId = result.messageHistory.afterId || '';
+      historyView.total = result.messageHistory.total;
+      state.messageHistory = {...state.messageHistory, total:historyView.total, afterId:view.afterId};
+      $('load-newer').hidden = !view.afterId;
+      drawMessages();
+      $('messages').querySelector('.search-target')?.classList.remove('search-target');
+      revealMessage(result.messages[0].id);
+    } finally {
+      view.loading = false; $('load-newer').disabled = false;
+    }
+  }
+  function appendQuote(text, speaker) {
+    const prompt = $('prompt'), source = String(text || '').trim();
+    if (!source || prompt.disabled || prompt.readOnly) return false;
+    const clipped = source.length > 2000;
+    let excerpt = clipped ? source.slice(0, 2000).replace(/[\uD800-\uDBFF]$/, '') + '…' : source;
+    // Keep every line quoted so mentions in cited material cannot dispatch extra participants.
+    const label = String(speaker).replace(/[\r\n\u2028\u2029]/g, ' ');
+    excerpt = '> ' + label + '\n> ' + excerpt.replace(/\r\n?|\n|\u2028|\u2029/g, '\n> ') + '\n\n';
+    const value = (prompt.value ? prompt.value + '\n\n' : '') + excerpt;
+    if (value.length > prompt.maxLength) { toast(t('초안이 너무 깁니다. 내용을 줄인 뒤 다시 인용해 주세요.')); return false; }
+    prompt.value = value;
+    hideAutocomplete(); saveDraft(); sizeComposer(); updateSend();
+    frame(() => { if (prompt.value === value) { prompt.focus(); prompt.setSelectionRange(value.length, value.length); } });
+    if (clipped) toast(t('긴 메시지의 앞부분 2,000자만 인용했습니다.'));
+    return true;
   }
   function visibleMessageAnchor() {
     const area = $('chat-scroll'), top = area.getBoundingClientRect().top;
@@ -1177,7 +1344,13 @@
   function agentSpeaker(m) {
     const name = m.agentName || m.agent || 'Codex', label = node('div', null, 'agent-speaker');
     const avatar = agentAvatar(m.agent || 'codex', name);
-    label.append(avatar, node('strong', name));
+    const member = m.agent || 'codex';
+    if (agentUi?.mentionChoices('').some(p => p.id === member)) {
+      const reply = button('', () => addParticipant(member), 'agent-reply');
+      reply.setAttribute('aria-label', t('{name}에게 답장', {name}));
+      reply.append(avatar, node('strong', name), node('span', '@'));
+      label.append(reply);
+    } else label.append(avatar, node('strong', name));
     const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'})[id]).filter(Boolean) : [];
     if (callers.length) label.append(node('span',t('호출: {name}',{name:callers.join(', ')}),'agent-call-source'));
     if (typeof m.workMs === 'number' && Number.isFinite(m.workMs) && m.workMs >= 0) {
@@ -1188,10 +1361,12 @@
   }
   function drawMessages() {
     const messages = state.messages || [];
+    const saved = new Set(state.savedMessageIds || []);
     const elements = new Map(Array.from($('messages').children).map(n => [n.dataset.id, n]));
     const keep = new Set();
     let previous = null;
     const grouped = !!agentUi?.grouped() || messages.some(m => m.agent);
+    const membership = agentUi?.mentionChoices('').map(person => person.id).join(',');
     C.groupImageMessages(messages).forEach(m => {
       keep.add(m.id); let el = elements.get(m.id);
       if (!el) { el = node('article', null, 'message ' + (m.role === 'user' ? 'user' : 'assistant')); el.dataset.id = m.id; }
@@ -1202,9 +1377,10 @@
       el.classList.toggle('agent-message', !!m.agent);
       el.classList.toggle('quota-handoff-message',m.kind==='quotaDelegation');
       const agentPack = agentCharacter(m.agent || 'codex');
-      const streaming = m.status === 'streaming' || (state.busy && m.id === messages[messages.length - 1]?.id);
+      const streaming = m.status === 'streaming' || (!reading?.afterId && state.busy && m.id === messages[messages.length - 1]?.id);
       const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope(),state.widgetsEnabled]);
-      if (el.dataset.signature !== signature) {
+      if (el.dataset.signature !== signature || el.dataset.membership !== (membership || '')) {
+        el.dataset.membership = membership || '';
         el.dataset.signature = signature;
         if(m.kind==='quotaDelegation'){
           el.replaceChildren(node('strong',t('자동 위임')),node('p',m.text||''));
@@ -1245,18 +1421,24 @@
         }
       }
       const canFork=m.kind!=='quotaDelegation'&&!!state.threadId&&!!m.id&&!streaming&&m.imageStatus!=='generating'&&!['streaming','sending','pending','uncertain'].includes(m.status);
+      if (library && canFork && m.text?.trim()) {
+        let actions = el.querySelector('.message-actions');
+        if (!actions) { actions = node('div', null, 'message-actions'); el.append(actions); }
+        library.messageActions(actions, m, state.threadId, saved.has(m.id));
+      }
       let fork=el.querySelector('.message-fork');
       if(canFork&&!fork){
         const thread=state.threadId,scope=queueScope();
-        fork=button(t('여기서 분기'),()=>forkChat(thread,m.id,scope),'message-fork secondary-button');
+        fork=button('',()=>forkChat(thread,m.id,scope),'message-fork library-action');
+        fork.title=t('여기서 분기'); fork.setAttribute('aria-label',fork.title); fork.append(icon('fork'));
         let actions=el.querySelector('.message-actions');if(!actions){actions=node('div',null,'message-actions');el.append(actions);}
         actions.append(fork);
       }else if(!canFork&&fork){fork.remove();fork=null;}
       if(fork)fork.disabled=projectWorkBusy();
     });
     for (const [id, el] of elements) if (!keep.has(id)) el.remove();
-    if (following) scrollLatest();
-    else $('jump-latest').hidden = !messages.length;
+    if (following && !reading) scrollLatest();
+    else $('jump-latest').hidden = !!reading || !messages.length;
   }
   function efforts() {
     const selected = state.models.find(m => (m.model || m.id) === $('model').value);
@@ -1604,22 +1786,73 @@
         }
       }),
       action(t('대화 분기'),async()=>{if(!session.busy)await forkChat(session.id);}),
+      ...(library?.sessionActions(session, action) || []),
       action(t('삭제'), async () => {
-        if (confirm('"' + (session.title || t('대화')) + t('" 대화를 삭제할까요?'))) {
+        if (confirm('"' + (session.title || t('대화')) + t('" 대화를 삭제할까요?') + '\n\n' + t('연결되면 Codex 원본도 삭제됩니다. 나중에 다시 보려면 취소하고 대화 보관을 선택하세요.'))) {
           const result = await call('chat.delete', {id: session.id});
           toast(result.deletionPending ? t('삭제 요청을 저장했습니다. Codex에 연결되면 원본 기록도 삭제합니다.') : t('대화를 삭제했습니다.'));
         }
       }, 'secondary-button danger')
     );
+    const actions = $('session-actions').children;
+    actions[1].disabled = projectWorkBusy() || !!state.sessionStorage?.recoveryRequired;
+    actions[actions.length - 1].disabled = !!session.busy || !!session.approvalPending || state.live?.threadId === session.id;
     show('session-actions-dialog');
+  }
+  let sidebarSignature = '', firstSessionList = true;
+  const seenReplies = new Map();
+  function unread(session) {
+    return !!session.lastReplyId && session.id !== state.threadId && !session.busy && seenReplies.get(session.id) !== session.lastReplyId;
+  }
+  function updateSeenReplies(sessions) {
+    for (const s of sessions) {
+      const key = 'last-seen-reply:' + s.id;
+      if (!seenReplies.has(s.id)) {
+        let previous = null;
+        try { previous = localStorage.getItem(key); } catch {}
+        seenReplies.set(s.id, previous ?? '');
+        if (previous === null && firstSessionList && !s.busy) {
+          seenReplies.set(s.id, s.lastReplyId || '');
+          try { localStorage.setItem(key, s.lastReplyId || ''); } catch {}
+        }
+      }
+      if (s.id === state.threadId && !reading && !s.busy && s.lastReplyId && seenReplies.get(s.id) !== s.lastReplyId) {
+        seenReplies.set(s.id, s.lastReplyId);
+        try { localStorage.setItem(key, s.lastReplyId); } catch {}
+      }
+    }
+    firstSessionList = false;
+    const ids = new Set(sessions.map(s => s.id));
+    for (const id of seenReplies.keys()) if (!ids.has(id)) {
+      seenReplies.delete(id);
+      try { localStorage.removeItem('last-seen-reply:' + id); } catch {}
+    }
+  }
+  function listSessions() {
+    return (state.sessions || []).filter(s => !s.archived).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  }
+  function projectActivity(sessions) {
+    const approval = sessions.some(s => s.approvalPending), busy = sessions.some(s => s.busy);
+    if (!approval && !busy && !sessions.some(unread)) return null;
+    const indicator = node('span', approval ? '!' : '', 'project-activity ' + (approval ? 'needs-approval' : busy ? 'working' : 'unread'));
+    indicator.title = approval ? t('승인 대기 중') : busy ? t('작업 중') : t('새 답변');
+    indicator.setAttribute('role', 'img'); indicator.setAttribute('aria-label', indicator.title);
+    return indicator;
   }
   function sessionRow(session) {
     const active = session.id === state.threadId;
     const row = node('div', null, 'session-row' + (active ? ' active' : ''));
-    const b = button('', async () => { await call('chat.resume', {id:session.id}); sidebar(false); nextRequest(); }, 'session' + (active ? ' active' : ''));
+    const b = button('', async () => { await call('chat.resume', {id:session.id}); if (active && reading) scrollLatest(); sidebar(false); nextRequest(); }, 'session' + (active ? ' active' : ''));
+    if (session.pinned) {
+      const pin = icon('pin'); pin.classList.add('session-pin'); pin.setAttribute('aria-label', t('고정됨')); b.append(pin);
+    }
     b.append(node('span', session.title || t('제목 없는 대화'), 'session-title'));
     if (session.approvalPending) b.append(node('span', '!', 'session-approval-indicator'));
     else if (session.busy) b.append(node('span', '', 'session-progress-indicator'));
+    else if (unread(session)) {
+      const dot = node('span', null, 'session-unread');
+      dot.title = t('새 답변'); dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', dot.title); b.append(dot);
+    }
     b.title = session.workspace || t('일반 대화');
     const menu = button('', () => sessionAction(session), 'icon-button session-more');
     menu.setAttribute('aria-label', (session.title || t('대화')) + t(' 관리'));
@@ -1630,6 +1863,7 @@
   function renderProjects() {
     const target = $('projects'); target.replaceChildren();
     const projects = state.projects || [];
+    const visible = listSessions();
     const workBusy = projectWorkBusy();
     $('add-project').disabled = workBusy;
     for (const project of projects) {
@@ -1645,7 +1879,10 @@
       if (project.nameConflicts?.length) { const resolve = button(t('이름 충돌 해결'), () => resolveProjectName(project), 'new-thread'); resolve.disabled = workBusy; children.append(resolve); }
       if (project.available === false) { const bind = button(t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), () => pickFolder(project.key), 'new-thread'); bind.disabled = workBusy; children.append(bind); }
       if (project.bindings?.length > 1) { const choose = button(t('기본 로컬 폴더'), () => chooseProjectBinding(project), 'new-thread'); choose.disabled = workBusy; children.append(choose); }
-      for (const session of (state.sessions || []).filter(s => projectKeys(project).includes(s.workspaceKey))) children.append(sessionRow(session));
+      const projectSessions = visible.filter(s => projectKeys(project).includes(s.workspaceKey));
+      const activity = projectActivity(projectSessions);
+      if (activity) select.append(activity);
+      for (const session of projectSessions) children.append(sessionRow(session));
       section.append(children); if (!expanded) section.classList.add('collapsed'); target.append(section);
     }
     if (!projects.length && !generalFolderAvailable()) target.append(button(t('작업 폴더 선택'), pickFolder, 'project-button'));
@@ -1729,18 +1966,38 @@
     renderLinux();
     renderPhone();
     renderDelegation();
-    if (changesScope !== reviewScope()) { changesGeneration++; changesScope = reviewScope(); selectedChange = null; resetHunks(); $('change-preview').hidden = true; $('change-restore').disabled = true; $('changes-list').replaceChildren(); if ($('changes-dialog').open) $('changes-status').textContent = t('대화 또는 프로젝트가 바뀌었습니다. 새로고침해 주세요.'); }
-    $('changes-turn-diff').textContent = state.turnDiff || t('이 대화에 기록된 작업 diff가 없습니다.');
+    if (changesScope !== reviewScope()) {
+      changesGeneration++; changesScope = reviewScope(); selectedChange = null; resetHunks();
+      $('change-preview').hidden = true; $('change-restore').disabled = true; $('changes-list').replaceChildren();
+      $('changes-target').replaceChildren(); $('changes-target-field').hidden = true;
+      if ($('changes-dialog').open) $('changes-status').textContent = t('대화 또는 프로젝트가 바뀌었습니다. 새로고침해 주세요.');
+    }
+    const turnDiff = state.turnDiff || t('이 대화에 기록된 작업 diff가 없습니다.');
+    if (codeReview) codeReview.patchText($('changes-turn-diff'), turnDiff);
+    else $('changes-turn-diff').textContent = turnDiff;
     if (selectedChange) $('change-restore').disabled = restoringChange || hunkApplying || !selectedChange.data.canRestore || projectWorkBusy() || state.permissions === 'read-only';
     updateHunkControls();
-    renderProjects();
+    // Streaming deltas shouldn't replace sidebar buttons, discard focus or reset the scroll position.
+    const sidebarKey = JSON.stringify([state.projects, state.sessions, state.threadId, state.workspace, anyBusy, state.cwd, L.language()]);
+    if (sidebarSignature !== sidebarKey) {
+      sidebarSignature = sidebarKey;
+      updateSeenReplies(state.sessions || []);
+      const pending = listSessions().reduce((sum, chat) => sum + (chat.pendingFollowUps || 0), 0);
+      $('pending-chats').hidden = !pending;
+      $('pending-count').textContent = String(pending);
+      renderProjects();
+      $('sessions').replaceChildren();
+      const projectWorkspaceKeys = new Set((state.projects || []).flatMap(projectKeys));
+      const general = listSessions().filter(s => !projectWorkspaceKeys.has(s.workspaceKey || (typeof s.workspace === 'string' ? s.workspace : '')));
+      for (const session of general) $('sessions').append(sessionRow(session));
+      if (!general.length) $('sessions').append(node('p', t('대화를 시작하면 여기에 표시됩니다.'), 'sidebar-empty'));
+      const history = document.querySelector('.history-title');
+      history.querySelector('.project-activity')?.remove();
+      const activity = projectActivity(general);
+      if (activity) $('toggle-history').before(activity);
+    }
     if ($('project-actions-dialog')?.open) $('project-actions').querySelectorAll('button').forEach(button => { button.disabled = button.projectBlocked(); });
     if ($('project-link-dialog')?.open) $('project-link-choices').querySelectorAll('button').forEach(button => { button.disabled = projectWorkBusy() || projectLinkPending; });
-    $('sessions').replaceChildren();
-    const projectWorkspaceKeys = new Set((state.projects || []).flatMap(projectKeys));
-    const sessionWorkspaceKey = session => session.workspaceKey || (typeof session.workspace === 'string' ? session.workspace : '');
-    for (const session of (state.sessions || []).filter(session => !projectWorkspaceKeys.has(sessionWorkspaceKey(session)))) $('sessions').append(sessionRow(session));
-    if (!state.sessions?.length) $('sessions').append(node('p', t('대화를 시작하면 여기에 표시됩니다.'), 'sidebar-empty'));
     const key = JSON.stringify(state.models);
     if (key !== modelKey) {
       modelKey = key; const value = draftOptions.model || $('model').value, choices = state.models.filter(m => (m.model || m.id) !== LEGACY_PRO_MODEL);
@@ -1754,7 +2011,11 @@
     syncPermissionControls(state.permissions, anyBusy);
     syncApprovalControl(anyBusy);
     renderModelList();
-    if (changedThread) { following = true; $('event-log').replaceChildren(); $('messages').replaceChildren(); }
+    if (changedThread) {
+      following = true; $('messages').replaceChildren();
+      if ($('queue-dialog').open) close('queue-dialog');
+    }
+    workLog?.refresh();
     updateSend(); optionsSummary(); drawUpdates(updateState);
     drawMessages();
     agentUi?.render();renderProviderSettings();
@@ -1765,11 +2026,12 @@
     if (logged && $('login-dialog').open) { login = null; close('login-dialog'); }
     if (changedFileContext && !$('file-panel').hidden) listFiles().catch(error => toast(error.message));
   }
-  function logEvent(title, data) {
-    const detail = node('details', null, 'event-card'); detail.append(node('summary', title), node('pre', typeof data === 'string' ? data : JSON.stringify(data, null, 2), 'console'));
-    $('event-log').append(detail);
-    while ($('event-log').children.length > 150) $('event-log').firstChild.remove();
+  function toolDetails(title, data) {
+    $('tool-details-title').textContent = title;
+    $('tool-details').textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    show('tool-details-dialog');
   }
+  $('tool-details-dialog').addEventListener('close', () => { $('tool-details').textContent = ''; });
   async function startLogin(add = false) {
     if (C.isLoggedIn(state.account) && !add) return openAccountSettings();
     if (!add && !accountNeedsLogin()) return openAccountSettings();
@@ -1808,7 +2070,7 @@
   }
   function resetFileContext() {
     rememberFileDraft(); fileContextGeneration++; fileSeq++; fileReadSeq++;
-    clearTimeout(searchTimer); folder = ''; $('file-query').value = '';
+    cancelFileSearch(); folder = ''; $('file-query').value = '';
     $('breadcrumbs').textContent = ''; $('file-up').disabled = true; $('file-list').replaceChildren();
     openedFile = null; $('editor').value = ''; $('editor-title').textContent = t('파일');
     if ($('editor-dialog').open) close('editor-dialog');
@@ -1821,18 +2083,82 @@
     finally { if (fileInputContext === context) fileInputContext = null; }
   }
   async function pickFolder(projectKey = '') { if (projectWorkBusy()) return; const result = await call('files.pick', projectKey ? {projectKey} : {}); if (!result.cancelled) { folder = ''; $('file-query').value = ''; if (!$('file-panel').hidden) await listFiles(); } }
-  async function listFiles(query = '') {
+  function cancelFileSearch() {
+    clearTimeout(searchTimer);
+    if (activeFileSearch) call('files.cancelSearch', {requestId:activeFileSearch}).catch(() => {});
+    activeFileSearch = '';
+    $('file-search-submit').hidden = false;
+    $('file-search-stop').hidden = true;
+  }
+  function setFileSearchMode(text) {
+    fileTextMode = text;
+    $('file-name-mode').setAttribute('aria-pressed', String(!text));
+    $('file-text-mode').setAttribute('aria-pressed', String(text));
+    const input = $('file-query');
+    input.placeholder = text ? t('파일 내용 검색') : t('파일 이름 또는 경로');
+    input.setAttribute('aria-label', input.placeholder);
+    input.focus();
+    return listFiles();
+  }
+  function textSearchHit(entry, context) {
+    const row = button('', () => openFile(entry.path, context, entry), 'file-hit');
+    const path = node('span', entry.path), preview = node('code');
+    path.append(node('b', ' · ' + t('{line}행', {line:entry.line})));
+    const {snippet, offset, length} = entry;
+    preview.append(snippet.slice(0, offset), node('mark', snippet.slice(offset, offset + length)), snippet.slice(offset + length));
+    row.append(path, preview);
+    return row;
+  }
+  async function listFiles(query = $('file-query').value.trim(), submitted = false) {
+    cancelFileSearch();
     const context = fileContext(), requestedFolder = folder, version = ++fileSeq;
     if (!workspaceFilesAvailable()) { $('file-list').replaceChildren(button(t('작업 폴더 선택'), pickFolder)); return; }
+    const contents = fileTextMode && !!query;
+    $('file-up').disabled = !requestedFolder || !!query;
+    if (contents && !submitted) {
+      $('breadcrumbs').textContent = workspaceFolderLabel();
+      $('file-list').replaceChildren(node('p', t('검색을 누르면 이 프로젝트의 256 KiB 이하 텍스트 파일을 찾습니다. 의존성·빌드 폴더와 일부 설정 파일은 건너뜁니다.'), 'empty-note'));
+      return;
+    }
     $('file-list').replaceChildren(node('p', t('불러오는 중…'), 'empty-note'));
-    const result = await call(query ? 'files.search' : 'files.list', {workspaceKey:context.workspaceKey, ...(query ? {query} : {path:requestedFolder})});
-    if (version !== fileSeq || !sameFileContext(context)) return;
+    let result;
+    try {
+      if (contents) {
+        activeFileSearch = String(version);
+        $('file-search-stop').hidden = false;
+        $('file-search-submit').hidden = true;
+        $('breadcrumbs').textContent = t('파일 내용 검색') + ' · ' + query;
+        result = await call('files.searchText', {workspaceKey:context.workspaceKey, query, requestId:activeFileSearch});
+      } else {
+        result = await call(query ? 'files.search' : 'files.list', {workspaceKey:context.workspaceKey, ...(query ? {query} : {path:requestedFolder})});
+      }
+    } catch (error) {
+      if (version !== fileSeq || !sameFileContext(context)) return;
+      $('file-list').replaceChildren(node('p', error.message, 'empty-note'));
+      return;
+    } finally {
+      if (version === fileSeq) {
+        activeFileSearch = '';
+        $('file-search-submit').hidden = false;
+        $('file-search-stop').hidden = true;
+      }
+    }
+    if (version !== fileSeq || !sameFileContext(context) || result.cancelled) return;
     $('breadcrumbs').textContent = query ? t('검색: ') + query : workspaceFolderLabel() + (requestedFolder ? ' / ' + requestedFolder : '');
-    $('file-up').disabled = !requestedFolder || !!query; $('file-list').replaceChildren();
+    $('file-list').replaceChildren();
+    if (contents) {
+      $('breadcrumbs').textContent = t('파일 {files}개 검색 · {hits}행 일치 · {skipped}개 제외', {files:result.scanned,hits:result.entries.length,skipped:result.skipped});
+      for (const entry of result.entries) $('file-list').append(textSearchHit(entry, context));
+      if (!result.entries.length) $('file-list').append(node('p', t('일치하는 내용이 없습니다.'), 'empty-note'));
+      if (result.truncated) $('file-list').prepend(node('p', t('검색 한도에 도달해 일부 결과만 표시합니다.'), 'empty-note'));
+      return;
+    }
     for (const entry of result.entries || []) {
       const row = node('div', null, 'file-entry');
       const b = button('', async () => { requireFileContext(context); if (entry.directory) { folder = entry.path; $('file-query').value = ''; await listFiles(); } else await openFile(entry.path, context); }, 'file-row');
-      b.append(icon(entry.directory ? 'folder' : 'file'), node('span', entry.name), node('small', entry.directory ? '' : C.size(entry.size))); row.append(b);
+      const label = node('span', entry.name);
+      if (query && entry.path.includes('/')) label.append(node('small', C.parent(entry.path), 'file-match-path'));
+      b.append(icon(entry.directory ? 'folder' : 'file'), label, node('small', entry.directory ? '' : C.size(entry.size))); row.append(b);
       const menu = button('⋯', () => fileAction(entry, context), 'icon-button'); menu.setAttribute('aria-label', entry.name + t(' 관리')); row.append(menu); $('file-list').append(row);
     }
     if (!result.entries?.length) $('file-list').append(node('p', t('항목이 없습니다.'), 'empty-note'));
@@ -1847,17 +2173,17 @@
     if(result.directory){
       setFilePanelOpen(true);sidebar(false);folder=result.path;$('file-query').value='';await listFiles();return;
     }
-    await openFile(result.path,context);
-    if(link.line&&thread===(state.threadId||'')&&sameFileContext(context)&&openedFile?.path===result.path&&$('editor-dialog').open){
-      const editor=$('editor'),lines=editor.value.split('\n');
-      const line=Math.min(link.line,lines.length);
-      const offset=lines.slice(0,line-1).reduce((sum,text)=>sum+text.length+1,0);
-      editor.focus();editor.setSelectionRange(offset,offset+lines[line-1].length);
-      const lineHeight=parseFloat(getComputedStyle(editor).lineHeight)||20;
-      editor.scrollTop=Math.max(0,(line-2)*lineHeight);
-    }
+    await openFile(result.path,context,{line:link.line,thread});
   }
-  async function openFile(path, context = fileContext()) {
+  function selectEditorLine(target) {
+    const editor = $('editor'), lines = editor.value.split('\n');
+    const line = Math.min(target.line, lines.length);
+    const offset = lines.slice(0,line-1).reduce((sum,text) => sum+text.length+1,0) + (target.column || 0);
+    editor.focus(); editor.setSelectionRange(offset, offset + (target.length || lines[line-1].length));
+    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+    editor.scrollTop = Math.max(0,(line-2)*lineHeight);
+  }
+  async function openFile(path, context = fileContext(), target = {}) {
     requireFileContext(context); const version = ++fileReadSeq;
     if (/\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/i.test(path)) {
       const image = await call('images.read', {path, workspaceKey:context.workspaceKey});
@@ -1865,11 +2191,14 @@
       return;
     }
     const result = await call('files.read', {path, workspaceKey:context.workspaceKey});
-    if (version !== fileReadSeq || !sameFileContext(context)) return;
+    if (version !== fileReadSeq || !sameFileContext(context) || (target.thread != null && target.thread !== (state.threadId || ''))) return;
     rememberFileDraft();
     const draft = fileDrafts.get(fileDraftKey(context, result.path || path));
     openedFile = {...result, context, ...(draft ? {content:draft.originalContent, sha256:draft.sha256} : {})};
+    textFind?.resetEditor();
     $('editor-title').textContent = openedFile.path; $('editor').value = draft ? draft.content : openedFile.content; show('editor-dialog');
+    if (target.sha256 && (draft || result.sha256 !== target.sha256)) toast(t('파일이 바뀌었거나 초안이 있어 검색 위치로 이동하지 않았습니다.'));
+    else if (target.line) selectEditorLine(target);
   }
   function input(title, description, value = '') {
     if (inputResolve) inputResolve(null);
@@ -1998,7 +2327,8 @@
       if(generation!==hunkGeneration||scope!==reviewScope()||selection!==selectedChange)return;
       $('hunk-status').textContent=result.note||(!result.hunks?.length?t('변경 구간이 없습니다.'):t('선택한 구간에만 적용됩니다.'));
       for(const row of result.hunks||[]){
-        const item=node('section',null,'git-hunk'),code=node('pre',row.text,'change-diff'),actions=node('div',null,'git-hunk-actions');
+        const item=node('section',null,'git-hunk'),code=node('pre',null,'change-diff'),actions=node('div',null,'git-hunk-actions');
+        if (codeReview) codeReview.patchText(code, row.text); else code.textContent = row.text;
         for(const action of kind==='staged'?['unstage']:row.canRevert?['stage','revert']:['stage']){
           const b=button(t({stage:'이 구간 스테이징',unstage:'이 구간 스테이징 해제',revert:'이 구간 되돌리기'}[action]),()=>applyHunk(selection,row,kind,action),action==='revert'?'secondary-button subtle-danger':'secondary-button');
           b.dataset.hunkAction=action;actions.append(b);
@@ -2012,66 +2342,94 @@
   const reviewArgs = extra => ({workspaceKey:state.workspace?.key || '', ...extra});
   function commentOnDiffLine(selection,line,scope){
     const number=line.kind==='+'?line.newLine:line.oldLine;
-    const where=selection.data.path+' · '+line.kind+number;
+    const where=(selection.target ? 'Worktree · '+selection.target.name+' · ' : '')+selection.data.path+' · '+line.kind+number;
     return input(t('변경 줄에 코멘트'),where).then(note=>{
       if(note===null||!note.trim())return;
       if(selectedChange!==selection||scope!==reviewScope())throw new Error(t('변경 사항을 다시 열어 주세요.'));
-      const block=where+'\n'+line.kind+' '+String(line.text||'').slice(0,500)+'\n'+note.trim();
+      const excerpt = String(line.text || '').slice(0,500).replace(/[\uD800-\uDBFF]$/, '');
+      const quote = (where+'\n'+line.kind+' '+excerpt).replace(/\r\n?|\n|\u2028|\u2029/g, '\n> ');
+      const block='> '+quote+'\n\n'+note.trim();
       const prompt=$('prompt');
-      prompt.value=[prompt.value,block].filter(Boolean).join('\n\n');
-      close('changes-dialog');saveDraft();sizeComposer();prompt.focus();
+      const next = [prompt.value,block].filter(Boolean).join('\n\n');
+      if (next.length > prompt.maxLength) return toast(t('초안이 너무 깁니다. 내용을 줄여 주세요.'));
+      prompt.value=next;
+      close('changes-dialog');saveDraft();sizeComposer();updateSend();prompt.focus();
     });
   }
   function showFileDiff(before, after) {
-    const diff=C.fileDiff(before,after),box=$('change-diff');box.replaceChildren();
-    if(diff.identical){box.textContent=t('내용 차이가 없습니다.');return;}
-    for(const hunk of diff.hunks){
-      box.append(node('span',`@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@\n`,'diff-context'));
-      for(const line of hunk.lines){
-        if(line.kind==='omitted'){box.append(node('span',`… ${line.count} …\n`,'diff-context'));continue;}
-        const oldNumber=line.kind==='+'?'':String(line.oldLine),newNumber=line.kind==='-'?'':String(line.newLine);
-        if (selectedChange?.kind === 'git' && (line.kind === '+' || line.kind === '-')) {
-          const selection=selectedChange,scope=reviewScope();
-          const note=button('+',()=>commentOnDiffLine(selection,line,scope),'diff-note-button');
-          note.setAttribute('aria-label',t('변경 줄에 코멘트')+' '+line.kind+(line.kind==='+'?line.newLine:line.oldLine));
-          box.append(note);
-        }
-        box.append(node('span',oldNumber.padStart(5)+' '+newNumber.padStart(5)+' '+line.kind+' '+line.text+'\n',line.kind==='-'?'diff-removed':line.kind==='+'?'diff-added':'diff-context'));
-        if(line.noNewline)box.append(node('span',t('\\ 마지막 줄에 줄바꿈 없음')+'\n','diff-context'));
-      }
-    }
-    if(diff.approximate)box.append(node('span',t('큰 변경 구간은 간략히 비교했습니다. 표시된 문맥 밖의 변경도 확인하세요.')+'\n','diff-context'));
-    if(diff.truncated)box.append(node('span',t('… 일부 변경 내용은 생략했습니다. 파일 탐색기에서 전체 내용을 확인하세요.')+'\n','diff-context'));
+    const selection = selectedChange, scope = reviewScope();
+    if (!codeReview) { $('change-diff').textContent = t('변경 사항을 다시 열어 주세요.'); return; }
+    codeReview.preview(C.fileDiff(before, after), ['git','worktree'].includes(selection?.kind)
+      ? line => commentOnDiffLine(selection, line, scope) : null);
   }
-  async function previewChange(kind, value) {
-    const generation=++changesGeneration, scope=reviewScope(), args=reviewArgs(kind==='git'?{path:value}:{id:value});
-    selectedChange=null; resetHunks(); $('change-restore').disabled=true; $('changes-status').textContent=t('파일 내용을 확인하는 중…');
-    const action=kind==='git'?'changes.preview':kind==='backup'?'changes.backupPreview':'recovery.preview';
+  async function previewChange(kind, value, target=null) {
+    const generation=++changesGeneration, scope=reviewScope();
+    const args=target ? {...queueScope(),destinationKey:target.key,reviewId:target.reviewId,path:value}
+      : reviewArgs(kind==='git'?{path:value}:{id:value});
+    selectedChange=null; resetHunks(); codeReview?.reset(); $('change-preview').hidden=true;
+    $('change-restore').hidden=!!target;
+    $('local-legend').hidden=!!target; $('worktree-legend').hidden=!target;
+    if (kind==='saf') { $('changes-target-field').hidden=true; $('changes-target').replaceChildren(); $('change-details').hidden=false; }
+    $('change-restore').disabled=true; $('changes-status').textContent=t('파일 내용을 확인하는 중…');
+    const action=target?'changes.worktree.preview':kind==='git'?'changes.preview':kind==='backup'?'changes.backupPreview':'recovery.preview';
     try {
       const data=await call(action,args); if(generation!==changesGeneration || scope!==reviewScope())return;
-      selectedChange={kind,data,workspaceKey:args.workspaceKey}; resetHunks(kind==='git');
+      if (target) data.canRestore=false;
+      selectedChange={kind,data,workspaceKey:args.workspaceKey,target}; resetHunks(kind==='git');
       $('change-path').textContent=data.path; $('change-note').textContent=data.note || '';
       if (data.previewLimited) $('change-diff').textContent = t('텍스트 전체를 표시할 수 없는 파일입니다.\n이전: ') + data.before + '\nSHA-256: ' + data.beforeSha256 + t('\n현재: ') + data.after + '\nSHA-256: ' + data.afterSha256;
       else showFileDiff(data.before,data.after);
       $('change-preview').hidden=false;
+      $('change-preview').scrollIntoView?.({block:'nearest'});
       $('change-restore').textContent=data.actionLabel || t('복원'); $('change-restore').disabled=!data.canRestore || state.busy || state.permissions==='read-only';
-      $('changes-status').textContent=(data.beforeExists===false?t('이전 파일 없음 · '):'')+(data.afterExists===false?t('현재 파일 없음'):'');
+      $('changes-status').textContent=[target?.summary,data.beforeExists===false?t('이전 파일 없음'):null,
+        data.afterExists===false?t('현재 파일 없음'):null].filter(Boolean).join(' · ');
     } catch(error) { if(generation===changesGeneration) $('changes-status').textContent=error.message; }
   }
-  async function loadChanges(history=false) {
-    const generation=++changesGeneration, scope=reviewScope(), args=reviewArgs({}); changesScope=scope;
-    selectedChange=null; resetHunks(); $('change-preview').hidden=true; $('change-restore').disabled=true;
+  function worktreeChoices(key) {
+    const select=$('changes-target'), choices=[];
+    if (state.workspace?.key && state.workspace.available!==false && state.workspace.hasLocalFolder!==false) {
+      for (const project of state.projects || []) {
+        const bindings=project.bindings?.length ? project.bindings : [project];
+        for (const binding of bindings) {
+          if (!binding.key || binding.key===state.workspace.key || binding.available===false || binding.hasLocalFolder===false) continue;
+          const name=bindings.length>1 ? [project.name,binding.name].filter(Boolean).join(' · ') : project.name;
+          choices.push({key:binding.key,name:name||binding.name||binding.key});
+        }
+      }
+    }
+    select.replaceChildren(new Option(t('현재 작업 폴더'),''),...choices.map(item=>new Option('Worktree · '+item.name,item.key)));
+    $('changes-target-field').hidden=!choices.length;
+    const target=choices.find(item=>item.key===key);
+    select.value=target?.key||'';
+    $('change-details').hidden=!!target;
+    return target;
+  }
+  async function loadChanges(history=false, targetKey='') {
+    const generation=++changesGeneration, scope=reviewScope(); changesScope=scope;
+    const target=worktreeChoices(history?'':targetKey);
+    const args=target?{...queueScope(),destinationKey:target.key}:reviewArgs({});
+    selectedChange=null; resetHunks(); codeReview?.reset(); $('change-preview').hidden=true; $('change-restore').disabled=true;
     show('changes-dialog'); sidebar(false); $('changes-list').replaceChildren(); $('changes-status').textContent=t('불러오는 중…');
     try {
-      const result=await call(history?'changes.history':'changes.list',args);
+      const result=await call(target?'changes.worktree.list':history?'changes.history':'changes.list',args);
       if(generation!==changesGeneration || scope!==reviewScope())return;
-      $('changes-status').textContent=result.note || (history?t('파일 복원 직전의 사본입니다. 이후 수정된 파일은 자동으로 덮어쓰지 않습니다.'):'');
+      if (target) {
+        target.reviewId=result.reviewId;
+        target.summary=t('원본 HEAD {base}와 비교 · 읽기 전용',{base:result.base.slice(0,8)});
+        if (result.truncated) target.summary+=' · '+t('변경 파일 500개까지만 표시합니다.');
+      }
+      $('changes-status').textContent=target?.summary || result.note || (history?t('파일 복원 직전의 사본입니다. 이후 수정된 파일은 자동으로 덮어쓰지 않습니다.'):'');
       for(const entry of result.entries || []) {
-        const row=node('div',null,'recovery-item'), desc=node('div'); desc.append(node('strong',entry.path),node('small',history?new Date(entry.timestamp).toLocaleString(L.language()):entry.status));
-        row.append(desc,button(t('비교'),()=>previewChange(history?'backup':'git',history?entry.id:entry.path))); $('changes-list').append(row);
+        const row=node('div',null,'recovery-item'), desc=node('div');
+        desc.append(node('strong',entry.path));
+        if (target && entry.overlap) desc.append(node('small',t('원본에서도 수정한 경로'),'review-overlap'));
+        if (!target) desc.append(node('small',history?new Date(entry.timestamp).toLocaleString(L.language()):entry.status));
+        row.append(desc,button(t('비교'),()=>previewChange(target?'worktree':history?'backup':'git',history?entry.id:entry.path,target)));
+        $('changes-list').append(row);
       }
       if(!result.entries?.length) $('changes-list').append(node('p',history?t('복원 사본이 없습니다.'):t('현재 Git 변경 사항이 없습니다.'),'empty-note'));
-    } catch(error) { if(generation===changesGeneration) $('changes-status').textContent=error.message+t(' 문서 제공자 파일은 복구 사본에서 확인할 수 있습니다.'); }
+    } catch(error) { if(generation===changesGeneration) $('changes-status').textContent=error.message+(target?'':t(' 문서 제공자 파일은 복구 사본에서 확인할 수 있습니다.')); }
   }
   async function restoreChange() {
     const selected=selectedChange; if(!selected || !selected.data.canRestore || restoringChange || hunkApplying || projectWorkBusy())return;
@@ -2355,6 +2713,7 @@
     });
   }
   function setFilePanelOpen(open) {
+    if (!open) { fileSeq++; fileReadSeq++; cancelFileSearch(); }
     $('file-panel').hidden = !open;
     $('files-toggle').setAttribute('aria-controls', 'file-panel');
     $('files-toggle').setAttribute('aria-expanded', String(open));
@@ -2414,7 +2773,7 @@
             const c = card(plugin.interface?.displayName || plugin.name, plugin.interface?.shortDescription || plugin.id, parent);
             if (plugin.installed) c.classList.add(plugin.enabled ? 'is-enabled' : 'is-disabled');
             const params = {pluginName: plugin.name, ...(market.path ? {marketplacePath: market.path} : {remoteMarketplaceName: market.name})};
-            actions(c, button(t('상세'), async () => { const detail = await rpc('plugin/read', params); logEvent(t('플러그인: ') + plugin.name, detail.plugin); show('activity-dialog'); }));
+            actions(c, button(t('상세'), async () => { const detail = await rpc('plugin/read', params); toolDetails(t('플러그인: ') + plugin.name, detail.plugin); }));
             if (plugin.installed) {
               actions(c, button(plugin.enabled ? t('비활성화') : t('활성화'), async () => { await rpc('config/value/write', {keyPath: 'plugins.' + JSON.stringify(plugin.id) + '.enabled', value: !plugin.enabled, mergeStrategy: 'replace'}); await loadTools(); }),
                 button(t('제거'), async () => { if (!confirm(plugin.name + t(' 플러그인을 제거할까요?'))) return; await rpc('plugin/uninstall', {pluginId: plugin.id}); await loadTools(); }, 'secondary-button subtle-danger'));
@@ -2447,7 +2806,7 @@
           counts[2]++;
           const c = card(server.name, (server.runtimeStatus?.status || server.authStatus) + t(' · 도구 ') + Object.keys(server.tools || {}).length + t('개'), panel);
           if (server.toolsError) c.querySelector('.tool-card-main').append(node('p', errorText(server.toolsError), 'muted tool-card-error'));
-          actions(c, button(t('도구 보기'), () => { logEvent('MCP: ' + server.name, server); show('activity-dialog'); }), button(t('로그인'), async () => { const r = await rpc('mcpServer/oauth/login', {name: server.name}); await call('ui.externalBrowser', {url: r.authorizationUrl}); }));
+          actions(c, button(t('도구 보기'), () => toolDetails('MCP: ' + server.name, server)), button(t('로그인'), async () => { const r = await rpc('mcpServer/oauth/login', {name: server.name}); await call('ui.externalBrowser', {url: r.authorizationUrl}); }));
         }
         if (!data.data?.length) card(t('설정된 MCP 서버가 없습니다'), t('서버 설정에서 HTTP 또는 stdio 서버를 추가할 수 있습니다.'), panel).classList.add('tool-card-notice');
         if (data.nextCursor) panel.append(node('p', t('표시된 서버: 처음 100개'), 'muted'));
@@ -2583,9 +2942,18 @@
     if (name === 'state') render(data);
     else if (name === 'error') { if (!data.threadId || data.threadId === state.threadId) toast(data.message); }
     else if (name === 'notice') toast(data.message);
-    else if (name === 'message.delta') { if (data.threadId && data.threadId !== state.threadId) return; C.appendDelta(state.messages, data.id, data.delta); drawMessages(); }
-    else if (name === 'tool') { if (data.threadId && data.threadId !== state.threadId) return; activityIcon = /read|list|search/.test(data.name) ? 'inspecting' : 'working'; drawStatusIcons(); $('activity-text').textContent = data.name.replace('mobile_', '') + ' · ' + data.path; logEvent(data.name, data); }
-    else if (name === 'agent.event') { if (data.threadId && data.threadId !== state.threadId) return; if (!data.method.endsWith('/delta')) logEvent(data.method, data.params); if (data.method === 'turn/diff/updated') logEvent(t('변경 사항'), data.params.diff); }
+    else if (name === 'message.delta') {
+      if (data.threadId && data.threadId !== state.threadId) return;
+      if (reading?.afterId) C.appendDelta(reading.latest.messages, data.id, data.delta);
+      else { C.appendDelta(state.messages, data.id, data.delta); drawMessages(); }
+    }
+    else if (name === 'tool') {
+      if (data.threadId && data.threadId !== state.threadId) return;
+      activityIcon = /read|list|search/.test(data.name) ? 'inspecting' : 'working'; drawStatusIcons();
+      $('activity-text').textContent = [data.name.replace('mobile_', ''), data.path].filter(Boolean).join(' · ');
+      workLog?.record(data);
+    }
+    else if (name === 'activity.step') workLog?.record(data);
     else if (name === 'files.changed' && (!data.threadId || data.threadId === state.threadId) && !$('file-panel').hidden) listFiles().catch(e => toast(e.message));
     else if (name === 'updates.changed') drawUpdates(data);
     else if (name === 'linux.changed') { state.linux = linuxStatus(data); linuxStatusError = ''; renderDevtools(); renderLinux(); }
@@ -2601,8 +2969,8 @@
     }
     else if (name === 'terminal.output' && data.id === terminalState.id && data.revision > terminalState.revision) {
       terminalState.revision = data.revision;
-      $('terminal-output').textContent = ($('terminal-output').textContent + data.text).slice(-1000000);
-      $('terminal-output').scrollTop = $('terminal-output').scrollHeight;
+      terminalState.output = ((terminalState.output || '') + data.text).slice(-1000000);
+      displayTerminalOutput(terminalState.output, false);
     }
     else if (name === 'server.request') { requestQueue.set(data.key, data); nextRequest(); }
     else if (name === 'server.resolved') { requestQueue.delete(data.key); if (displayedRequest === data.key) { displayedRequest = null; close('request-dialog'); } nextRequest(); }
@@ -2624,6 +2992,7 @@
     const roomDialog = document.querySelector('.room-dialog[open]');
     if (roomDialog) { roomDialog.close(); return true; }
     if (closeComposerAddMenu()) return true;
+    if (textFind?.close()) return true;
     if (dictationState.phase !== 'idle') { call('voice.cancel').catch(error => toast(error.message)); return true; }
     const id = dialogs.at(-1);
     if (id) { dismiss(id); return true; }
@@ -2665,7 +3034,12 @@
   wireSheetGestures();
   document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => dismiss(b.dataset.close)));
   document.querySelectorAll('.sidebar-toggle').forEach(b => b.addEventListener('click', () => { if (matchMedia('(max-width:760px)').matches) sidebar(!document.body.classList.contains('sidebar-open')); else document.body.classList.toggle('sidebar-collapsed'); }));
-  document.querySelectorAll('[data-prompt]').forEach(b => b.addEventListener('click', () => { $('prompt').value = b.dataset.prompt; saveDraft(); sizeComposer(); $('prompt').focus(); }));
+  document.querySelectorAll('[data-prompt]').forEach(b => b.addEventListener('click', () => {
+    const prompt = $('prompt');
+    const value = [prompt.value,b.dataset.prompt].filter(Boolean).join('\n\n');
+    if (value.length > prompt.maxLength) return toast(t('초안이 너무 깁니다. 내용을 줄여 주세요.'));
+    prompt.value = value; saveDraft(); sizeComposer(); updateSend(); prompt.focus();
+  }));
   const sidebarSections = [
     ['toggle-projects', 'projects', '프로젝트 접기', '프로젝트 펼치기'],
     ['toggle-history', 'sessions', '일반 대화 접기', '일반 대화 펼치기'],
@@ -2694,12 +3068,34 @@
     trigger?.focus({preventScroll:true});
   });
    const closeToolMenu = () => { if ($('tool-menu-dialog').open) close('tool-menu-dialog'); };
+   on('show-activity', () => { closeToolMenu(); workLog?.open(); });
+   on('open-activity', () => workLog?.open());
    setFilePanelOpen(false);
    ['files-toggle'].forEach(id => on(id, async () => { closeToolMenu(); setFilePanelOpen($('file-panel').hidden); sidebar(false); if (!$('file-panel').hidden) await listFiles(); }));
   on('file-close', () => setFilePanelOpen(false)); on('file-up', async () => { folder = C.parent(folder); await listFiles(); });
-  on('file-query', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => listFiles($('file-query').value.trim()).catch(e => toast(e.message)), 300); }, 'input');
+  on('file-name-mode', () => setFileSearchMode(false));
+  on('file-text-mode', () => setFileSearchMode(true));
+  on('file-search-stop', () => listFiles());
+  const submitFileSearch = () => listFiles($('file-query').value.trim(), true);
+  on('file-search-submit', submitFileSearch);
+  $('file-query').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    submitFileSearch().catch(e => toast(e.message));
+  });
+  $('file-query').addEventListener('input', event => {
+    fileSeq++; cancelFileSearch();
+    if (event.isComposing) return;
+    const refresh = () => listFiles().catch(e => toast(e.message));
+    if (fileTextMode) refresh();
+    else searchTimer = setTimeout(refresh, 300);
+  });
   ['file-new', 'folder-new'].forEach(id => on(id, async () => { const context = fileContext(), destination = folder; const name = await fileInput(context, id === 'file-new' ? t('새 파일') : t('새 폴더'), t('이름을 입력하세요.')); if (name) await mutate(id === 'file-new' ? 'mobile_create' : 'mobile_mkdir', {path:C.join(destination, name), content:''}, context); }));
-  on('show-changes', () => { closeToolMenu(); return loadChanges(); }); on('changes-refresh', () => loadChanges()); on('changes-history', () => loadChanges(true)); on('change-restore', restoreChange); on('hunk-unstaged',()=>loadHunks('unstaged')); on('hunk-staged',()=>loadHunks('staged'));
+  on('show-changes', () => { closeToolMenu(); return loadChanges(); });
+  $('changes-target').addEventListener('change', () => loadChanges(false,$('changes-target').value));
+  on('changes-refresh', () => loadChanges(false,$('changes-target').value));
+  on('changes-history', () => loadChanges(true)); on('change-restore', restoreChange);
+  on('hunk-unstaged',()=>loadHunks('unstaged')); on('hunk-staged',()=>loadHunks('staged'));
   on('editor-save', saveEditor);
   on('editor-delete', async () => { const file = currentEditor(); await mutate('mobile_delete', {path:file.path}, file.context); if (openedFile === file) { fileDrafts.delete(fileDraftKey(file.context, file.path)); openedFile = null; close('editor-dialog'); } });
   on('editor-rename', () => relocateEditor('mobile_rename'));
@@ -2707,7 +3103,28 @@
   on('input-confirm', () => { const r = inputResolve; inputResolve = null; const value = $('input-value').value; close('input-dialog'); if (r) r(value); });
   $('input-dialog').addEventListener('close', () => { if (inputResolve) { const r = inputResolve; inputResolve = null; r(null); } });
   on('input-value', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) $('input-confirm').click(); }, 'keydown');
-  on('chat-queue-run',()=>call('chat.queue.run',queueScope()));
+  on('chat-queue-details', () => { if (state.queuedMessages?.length) show('queue-dialog'); });
+  $('queue-switch').addEventListener('click', () => $('chat-queue-run').click());
+  $('chat-queue-run').addEventListener('click', async () => {
+    if (queueSwitchPending) return;
+    const action = state.queueArmed ? 'chat.queue.pause' : 'chat.queue.run', scope = queueScope();
+    queueSwitchPending = true; renderChatQueue();
+    try { await call(action, scope); }
+    catch (error) { toast(error.message); }
+    finally { queueSwitchPending = false; renderChatQueue(); }
+  });
+  $('queue-edit-dialog').addEventListener('close', () => { queueEdit = null; $('queue-edit-text').value = ''; });
+  on('queue-edit-save', async () => {
+    const target = queueEdit, text = $('queue-edit-text').value.trim();
+    if (!target || !text) throw new Error(t('대기열에는 모델과 1~50,000자의 메시지가 필요합니다.'));
+    if (target.expectedThreadId !== state.threadId || target.workspaceKey !== (state.workspace?.key || ''))
+      throw new Error(t('대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요.'));
+    $('queue-edit-save').disabled = true;
+    try {
+      await call('chat.queue.edit', {...target, text});
+      if (target === queueEdit) close('queue-edit-dialog');
+    } finally { $('queue-edit-save').disabled = false; }
+  });
   on('queue-steer-now',()=>{queueSteerNow=true;$('composer').requestSubmit();});
   window.setInterval(updateCodexClock,1000);
   on('composer', async () => {
@@ -2774,8 +3191,8 @@
   function syncTopbarElevation() { topbarEl?.classList.toggle('scrolled', $('chat-scroll').scrollTop > 8); }
   $('chat-scroll').addEventListener('scroll', () => {
     const area = $('chat-scroll'), upward = area.scrollTop < historyView.top;
-    historyView.top = area.scrollTop; following = area.scrollHeight - area.scrollTop - area.clientHeight < 80;
-    $('jump-latest').hidden = following || !state.messages.length;
+    historyView.top = area.scrollTop; following = !reading && area.scrollHeight - area.scrollTop - area.clientHeight < 80;
+    $('jump-latest').hidden = !!reading || following || !state.messages.length;
     syncTopbarElevation();
     if (upward && area.scrollTop <= 160) loadEarlierMessages();
   }, {passive:true});
@@ -2787,6 +3204,8 @@
   on('voice-input', startVoiceInput);
   on('dictation-done', () => call('voice.stop'));
   on('dictation-cancel', () => call('voice.cancel'));
+  on('exit-reading', scrollLatest);
+  on('load-newer', loadNewerMessages);
   on('jump-latest', () => {
     const area = $('chat-scroll');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches || typeof area.scrollTo !== 'function') scrollLatest();
@@ -2870,6 +3289,12 @@
     saveDraft(); saveOptions(); L.set(choice);
     for (const [buttonId, , collapseLabel, expandLabel] of sidebarSections) labelSidebarSection($(buttonId), collapseLabel, expandLabel);
     agentUi?.localize();
+    codeReview?.localize();
+    textFind?.localize();
+    showInstalledNotes();
+    const searchLabel = fileTextMode ? t('파일 내용 검색') : t('파일 이름 또는 경로');
+    $('file-query').placeholder = searchLabel;
+    $('file-query').setAttribute('aria-label',searchLabel);
     const sizeRow = $('text-size').closest('.text-size-row');
     sizeRow.querySelector('strong').textContent = t('글자 크기');
     sizeRow.querySelector('small').textContent = t('폰과 태블릿의 앱 화면에 적용됩니다.');
@@ -2922,12 +3347,17 @@
     input.setAttribute('aria-label', t(running ? '프로그램 입력' : '셸 명령'));
     if (inputFailed && !terminalState.stopping) $('terminal-status').textContent = t('터미널에 입력을 보내지 못했습니다.');
   }
+  function displayTerminalOutput(text, reset) {
+    if (textFind) return textFind.output(text, reset);
+    $('terminal-output').textContent = text;
+    $('terminal-output').scrollTop = $('terminal-output').scrollHeight;
+  }
   function renderTerminal(value) {
     if (typeof value.revision !== 'number' || value.revision < terminalState.revision) return;
     if (value.id !== terminalState.id || value.running !== terminalState.running) $('terminal-command').value = '';
+    const changedSession = value.id !== terminalState.id;
     terminalState = {...value};
-    $('terminal-output').textContent = (value.output || '') + (value.exitCode == null ? '' : t('\n[종료 코드 ') + value.exitCode + ']\n');
-    $('terminal-output').scrollTop = $('terminal-output').scrollHeight;
+    displayTerminalOutput((value.output || '') + (value.exitCode == null ? '' : t('\n[종료 코드 ') + value.exitCode + ']\n'), changedSession);
     $('terminal-status').textContent = t(value.stopping ? '중지하는 중…' : value.running ? '실행 중인 프로그램에 입력을 보냅니다.' : '');
     terminalControls();
   }
@@ -2988,10 +3418,16 @@
   }, {passive:true});
   document.addEventListener('touchcancel', () => { edgeSwipe = null; }, {passive:true});
   document.addEventListener('keydown', e => {
+    if (textFind?.keydown(e)) return;
     if (dialogs.at(-1) === 'image-dialog' && !$('image-stage').classList.contains('zoomed') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); changeImage(e.key === 'ArrowRight' ? 1 : -1); }
     if (e.key === 'Escape' && !dialogs.length) window.mobileCodexBack();
     const editing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
     if (!dialogs.length && !e.isComposing && e.keyCode !== 229) {
+      if (library && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (!e.repeat) library.open();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         if (!e.repeat) {
@@ -3015,6 +3451,11 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
   const resetCreditPanel = $('reset-credits');
+  codeReview = window.MobileCodeReview?.create({$, t, node, icon, button});
+  workLog = window.MobileCodexWorkLog?.create({$, t, getState:() => state, node, icon, button, show, call, navigate:navigateToResult});
+  textFind = window.MobileCodexTextFind?.create({$, t, node, icon, getDialog:() => dialogs.at(-1)});
+  library = window.MobileCodexLibrary?.create({$, t, call, getState:() => state, node, icon, button, show, close, input,
+    toast, errorText, navigate:navigateToResult, appendDraft:appendQuote});
   agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
   $('usage-limits').after(resetCreditPanel);
   viewportChanged();

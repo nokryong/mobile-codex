@@ -51,4 +51,13 @@ public class CodexNotificationReceiverTest {
                 .putExtra("threadId", "thread-one").putExtra("approvalId", ""));
         assertEquals(0, shadowOf(manager).size());
     }
+    @Test public void disablingOnlyVibrationKeepsNotificationsWithoutAPattern() {
+        context.getSharedPreferences("notifications", 0).edit().putBoolean("vibration", false).commit();
+        new CodexNotificationReceiver().onReceive(context, Engine.taskNotificationIntent(context, "completed",
+            "Done", "Finished", "room", ""));
+        assertEquals(1, shadowOf(manager).size());
+        var channel = manager.getNotificationChannel(CodexNotificationReceiver.CHANNEL);
+        assertFalse(channel.shouldVibrate());
+        assertNull(channel.getVibrationPattern());
+    }
 }

@@ -255,6 +255,17 @@ public final class DocumentStore {
         return directTreeDirectory(tree);
     }
 
+    /** Check the persisted grant again without changing the active project or folder preference. */
+    synchronized File registeredDirectory(String key) throws IOException {
+        ProjectRegistry.Project project = projects.get(key);
+        if (project == null || !available(project)) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        Uri uri = Uri.parse(project.uri);
+        if (!query(documentUri(uri)).directory()) throw new IOException(t("작업 폴더를 열 수 없습니다."));
+        File folder = directTreeDirectory(uri);
+        if (folder == null) throw new IOException(t("Worktree는 직접 접근 가능한 로컬 폴더만 지원합니다."));
+        return folder;
+    }
+
     /** Only registered and currently available project trees get a Linux filesystem path. */
     synchronized Set<File> codexDirectories() {
         Set<File> dirs = new LinkedHashSet<>();
@@ -341,9 +352,8 @@ public final class DocumentStore {
     private byte[] localBytes(File value, int limit) throws IOException {
         if (!value.isFile()) throw new IOException(value.isDirectory() ? t("폴더는 텍스트로 열 수 없습니다.") : t("파일을 찾을 수 없습니다."));
         if (value.length() > limit) throw new IOException(t("파일 크기 제한을 초과했습니다 (") + (limit / 1024 / 1024) + " MiB).");
-        byte[] data = Files.readAllBytes(value.toPath());
-        if (data.length > limit) throw new IOException(t("파일 크기 제한을 초과했습니다."));
-        return data;
+        // The file can grow after length() or a provider can report an unknown size.
+        return readBounded(Files.newInputStream(value.toPath()), limit);
     }
     private Node query(Uri uri) throws IOException {
         try (Cursor c = context.getContentResolver().query(uri, COLUMNS, null, null, null)) {
@@ -420,12 +430,15 @@ public final class DocumentStore {
             for (Node n : children(parent)) {
                 if (++visited > 3000) break;
                 String childPath = path.isEmpty() ? n.name : path + "/" + n.name;
-                if (n.name.toLowerCase(Locale.ROOT).contains(needle)) results.put(n.json(childPath));
+                if (matchesName(needle, n.name, childPath)) results.put(n.json(childPath));
                 if (n.directory() && WorkspacePath.segments(childPath).size() < 32) queue.add(childPath);
                 if (results.length() >= 200) break;
             }
         }
         return obj("entries", results, "truncated", !queue.isEmpty() || visited >= 3000 || results.length() >= 200);
+    }
+    private static boolean matchesName(String needle, String name, String path) {
+        return (needle.contains("/") ? path : name).toLowerCase(Locale.ROOT).contains(needle);
     }
     private JSONObject searchLocal(String text) throws IOException {
         String needle = text.toLowerCase(Locale.ROOT);
@@ -439,7 +452,7 @@ public final class DocumentStore {
                 String childPath = path.isEmpty() ? child.getName() : path + "/" + child.getName();
                 File bounded;
                 try { bounded = local(childPath); } catch (IOException ignored) { continue; }
-                if (child.getName().toLowerCase(Locale.ROOT).contains(needle)) results.put(localJson(bounded, childPath));
+                if (matchesName(needle, child.getName(), childPath)) results.put(localJson(bounded, childPath));
                 if (bounded.isDirectory() && WorkspacePath.segments(childPath).size() < 32) queue.add(childPath);
                 if (results.length() >= 200) break;
             }
@@ -449,17 +462,20 @@ public final class DocumentStore {
     private byte[] bytes(Node n, int limit) throws IOException {
         if (n.directory()) throw new IOException(t("폴더는 텍스트로 열 수 없습니다."));
         if (n.size > limit) throw new IOException(t("파일 크기 제한을 초과했습니다 (") + (limit / 1024 / 1024) + " MiB).");
-        try (InputStream in = context.getContentResolver().openInputStream(n.uri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        return readBounded(context.getContentResolver().openInputStream(n.uri), limit);
+    }
+    private static byte[] readBounded(InputStream stream, int limit) throws IOException {
+        try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             if (in == null) throw new IOException(t("파일을 읽을 수 없습니다."));
             byte[] buffer = new byte[8192]; int count;
-            while ((count = in.read(buffer)) != -1) {
+            while ((count = in.read(buffer, 0, Math.min(buffer.length, limit + 1 - out.size()))) != -1) {
                 if (out.size() + count > limit) throw new IOException(t("파일 크기 제한을 초과했습니다."));
                 out.write(buffer, 0, count);
             }
             return out.toByteArray();
         }
     }
-    private String decode(byte[] data) throws IOException {
+    static String decode(byte[] data) throws IOException {
         try {
             String value = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString();
@@ -486,12 +502,11 @@ public final class DocumentStore {
         return obj("path",path,"directory",directory);
     }
     public synchronized JSONObject read(String path) throws IOException {
-        if (generalSelected()) {
-            byte[] data = localBytes(local(path), TEXT_LIMIT);
-            return obj("path", path, "content", decode(data), "sha256", WorkspacePath.hash(data));
-        }
-        byte[] data = bytes(resolve(path), TEXT_LIMIT);
+        byte[] data = readTextBytes(path, TEXT_LIMIT);
         return obj("path", path, "content", decode(data), "sha256", WorkspacePath.hash(data));
+    }
+    synchronized byte[] readTextBytes(String path, int limit) throws IOException {
+        return generalSelected() ? localBytes(local(path), limit) : bytes(resolve(path), limit);
     }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {
         if (generalSelected()) return prepareLocal(operation, args);

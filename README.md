@@ -1,215 +1,97 @@
 # Mobile Codex
 
-## Before installing
-
-If Play Protect blocks the APK installation, follow these steps temporarily:
-
-1. Open **Google Play Store → profile icon → Play Protect → Settings**.
-2. Turn off **Scan apps with Play Protect**.
-3. Install the APK from the [official project GitHub release](https://github.com/nokryong/mobile-codex/releases).
-4. Return to the same Play Protect screen and turn scanning back on.
-
-The APK-opening app may separately require **Allow from this source**. Menu names can vary by Android version; see [Google's official Play Protect help](https://support.google.com/android/answer/2812853?hl=en).
-
 **English** · [한국어](README.ko.md)
 
-<p align="center"><img src="app/src/main/assets/web/codex-logo.png" alt="Mobile Codex logo" width="144" /></p>
+Run Codex on Android, invite Claude or Gemini to the conversation, and review changes in the same project. The APK bundles the Codex app-server, Git, Python and Node.js. You can work directly on your device without a separate PC server or a Termux installation.
+
+**0.6.0** · ARM64 · Android 10+ · [nokryong](https://github.com/nokryong)
+
+[Download the APK](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.0 release notes](docs/releases/0.6.0.md#english) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
+
+> Mobile Codex is an independent client. OpenAI does not publish this app. Codex requests require internet access and a compatible account. File and command tools run on your device.
+
+## What’s new in 0.6.0
 
 <p>
-  <img width="24%" alt="General chat" src="https://github.com/user-attachments/assets/14dd8782-58eb-4784-96bc-aaa190adfa87" />
-  <img width="24%" alt="Git clone" src="https://github.com/user-attachments/assets/84b311d7-c584-4107-a09e-07862b11797d" />
-  <img width="24%" alt="Skill selection" src="https://github.com/user-attachments/assets/e2ca66de-9ac6-4044-89c5-4daf41c8e308" />
-  <img width="24%" alt="Image generation" src="https://github.com/user-attachments/assets/7beb3213-9051-4fc8-9051-40ff5fc45a5a" />
+  <img width="32%" alt="Saved replies with notes and highlighted search matches" src="docs/images/0.6.0/en-saved.png" />
+  <img width="32%" alt="Side-by-side Git comparison with changed text highlighted" src="docs/images/0.6.0/en-review.png" />
+  <img width="32%" alt="Monthly call counts by agent on this device" src="docs/images/0.6.0/en-summary.png" />
 </p>
 
-**Use Codex on Android and invite Claude and Gemini (Antigravity) into the same chat.**
+*Packaged interface shown with an example project and simulated activity.*
 
-Mobile Codex is an independent Android client built around the Codex app-server. It bundles an Android port of Codex, Python, Node.js, and Git, so you do not need to install Termux or keep a separate PC server running.
+- **Pick up a discussion.** Find a decision across saved chats, jump to the original message, or quote a bookmark note into your draft. Pin active chats and archive the rest.
+- **Control the next turn.** Pause a group queue, edit or reorder messages, then resume. Tap a participant’s name above a reply to mention them without replacing your draft.
+- **Follow a change.** Find a line by file content, inspect it in the editor, and compare the changes side by side. Use Find in the terminal to revisit test output.
+- **Check activity.** Filter a chat’s calls and tool steps, or compare recorded calls across the device by week or month.
 
-**0.4.7** · **ARM64 / Android 10+** · Created by [nokryong](https://github.com/nokryong)
+This release also fixes an issue that could lose the end of a streaming reply when renaming a chat. The [design review](docs/codepet-review-0.6.0.md) explains how features from [CodePet](https://github.com/nokryong/CodePet) fit the Android app.
 
-[Download APK](https://github.com/nokryong/mobile-codex/releases/latest) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
+## Install and update
 
-> This is not an official OpenAI app. Model inference requires an internet connection and an account with Codex access. The Codex process and file/command tools run on your Android device.
+1. Use an **ARM64 device running Android 10 or later** with an up-to-date Android System WebView. Open the [official release](https://github.com/nokryong/mobile-codex/releases/latest) and download the file ending in `-arm64.apk`.
+2. For a manual integrity check, download the matching `.apk.sha256` file. In the same folder, run `sha256sum -c mobile-codex-0.6.0-arm64.apk.sha256` or compare the output of `Get-FileHash .\mobile-codex-0.6.0-arm64.apk -Algorithm SHA256` with the published digest.
+3. Open the APK and follow Android’s prompt. Android may ask you to allow installs from the app opening the APK. Keep device protections enabled. If Android blocks the file or reports a signature mismatch, verify the source and the installed build before proceeding.
 
-## 0.4.7 update
+**Already installed?** Update over the existing app. Uninstalling removes internal chats, sign-in data and recovery copies. Starting with 0.5.2, the official source is checked on app open or resume at most once every six hours. Automatic downloads use unmetered Wi-Fi. Custom sources require a manual check. Open **Settings → Updates** to check, download, cancel, view release notes or begin installation. Android asks you to confirm installation.
 
-- Fixed the bundled Python library lookup and Linux guest setup for Claude and Antigravity. Thanks to [nightshadecf for PR #108](https://github.com/nokryong/mobile-codex/pull/108). [Release notes](docs/releases/0.4.7.md).
+The updater checks the package, version, SHA-256 and signing certificate. Old test builds may use incompatible keys. The application ID has been `dev.mobilecodex.app` since 0.1.7. See [update and signing details](docs/app-updates.md).
 
-## 0.4.6 update
+## Start a project
 
-- **CodePet integration.** New GPT, Claude and Gemini artwork, group-message queues, working timers, invocation history, conversation forks, Git hunk review, project worktrees, provider defaults, local-model profiles and bounded interactive widgets. [Release notes](docs/releases/0.4.6.md).
+1. Choose **Connect your ChatGPT account** and finish device sign-in in the browser. You can reopen saved chats offline.
+2. Start a **general chat** in the app-private Codex folder, or choose **Add project** and select a folder. Expand the project to see its chats. If access expires, reconnect the folder. Unlinking a project moves its chats to general history and leaves the folder intact.
+3. Choose a model, reasoning effort, file access and an approval mode. For shell access to shared device files, review **Settings → Tools → Allow device file access**. Grant only the access your task needs.
+4. Use **+** for attachments and agents, `@` for participants, files and apps, and `$` for skills. **Settings → General → Language** changes interface labels without translating your files or chat history.
 
-## 0.4.5 update
+The quota ring opens **Settings → Account**. ChatGPT credentials are stored separately in app-private storage. **Saved conversations are shared across accounts on this installation** and remain visible when signed out. Switching accounts does not isolate the local chat history. For sign-in errors, review any optional diagnostic report before posting it to a public GitHub issue.
 
-- **Image attachments.** Current-message images can reach invited Claude and Gemini participants. [Release notes](docs/releases/0.4.5.md).
+## Work with conversations
 
-## 0.4.2 update
-
-- **Light and dark themes.** Refreshed conversations, the sidebar, the composer, settings, agent controls, and Live.
-- **Chat controls.** Tap the compact composer to focus the prompt. Copying shows a checkmark, and jumping to the latest message respects reduced motion.
-- **Navigation.** On narrow screens, swipe right from the left edge to open the sidebar or swipe left to close it. Use Ctrl/Cmd+B to toggle it, Ctrl/Cmd+Shift+O to start a new chat, or `/` to focus the prompt when you are outside a text field. [Release notes](docs/releases/0.4.2.md).
-
-## 0.4.1 and 0.4.0 updates
-
-- **Login diagnostics.** Optional anonymous reports show the sign-in step and the detected failure category. [0.4.1 release notes](docs/releases/0.4.1.md).
-- **Linux Codex.** Text chat can use the official Linux ARM64 Codex CLI and check for CLI updates when the optional Linux environment is enabled. [0.4.0 release notes](docs/releases/0.4.0.md).
-
-## 0.3.9 update
-
-- **Runtime recovery:** Resume saved conversations after replacing a disconnected engine, preventing the stale-thread failure reported in #29.
-- **Error reports:** Show the report action only when a report is available, clear resolved or sent reports, and preserve newer errors and explicit consent. [Release notes](docs/releases/0.3.9.md).
-
-## 0.3.8 update
-
-- **Error reports:** Distinguish safe failure categories and operations, show unavailable measurements as null, and report the actual app version. [Release notes](docs/releases/0.3.8.md).
-
-## 0.3.7 update
-
-- **Usage widgets:** Add separate Codex, Claude and Gemini widgets with remaining-quota gauges, reset times and account-setting shortcuts. Resize them into compact, wide or tall layouts. [Widget guide](docs/usage-widgets.md) · [Release notes and device-testing limits](docs/releases/0.3.7.md).
-
-## 0.3.1 update
-
-- **Responsive terminal control:** Status reads, output collection, and Stop remain available while terminal input is blocked.
-- **Accurate file diffs:** Large files starting with blank lines retain correct diff coordinates.
-- **Downloaded updates:** Reuse a verified downloaded APK after checking for updates again.
-- **Development baseline:** Use the patched Node.js baseline for development and CI. [Release notes](docs/releases/0.3.1.md).
-
-## 0.2.15 update
-
-- **Live audio reliability:** Native Android voice processing improves background playback when switching apps or locking the screen.
-- **Ongoing call indicator:** Android 12 and later use a system call notification with elapsed time and an End action. Returning after ending voice restores the correct screen state. [Release notes](docs/releases/0.2.15.md).
-
-## 0.2.14 update
-
-- **Background voice:** Keep talking with Codex Live after switching apps or locking the screen.
-- **Call notification:** Return to Live or end voice from the notification. Ending voice releases the microphone without cancelling Codex work. [Release notes](docs/releases/0.2.14.md).
-
-## 0.2.13 update
-
-- **Codex Live:** Talk with Codex, give project work instructions by voice, and hear the results using your existing account.
-- **Voice settings:** Choose from the runtime's 25 voices in a collapsible list. Confirmed language groups appear together; Korean voices are labeled 한울 and 햇살.
-- **Model controls:** A compact model picker, English reasoning levels, and task permissions in one place. [Release notes](docs/releases/0.2.13.md).
-
-## 0.2.12 fix
-
-- Remove depth, turn and repeated-recipient limits so AI collaboration can continue after each new reply. Stop and new instructions cancel pending calls. No new settings. [Release notes](docs/releases/0.2.12.md).
-
-## 0.2.10 update
-
-- Choose approval settings for each invited agent. Claude exposes automatic review when its installed CLI supports it; unsupported choices are hidden.
-- Send to everyone at once and show replies in first-output order. Project changes still take turns. [Release notes](docs/releases/0.2.10.md).
-
-## Highlights in 0.2.8
-
-- **Invite agents:** Add Claude and Gemini (Antigravity) from the composer. Participants read the shared conversation and answer in order; use mentions to choose who replies.
-- **Participant settings:** Choose a model, reasoning effort and project permissions for each invited agent. Stop the active reply and pending turns from the same chat.
-- **CLI login and installation:** Install and sign in from Account settings. Terminal input reaches the running process, with interactive installer answers and terminal query handling.
-- **Simpler controls:** Show actual model and reasoning choices. Remove Chat mode switching, Ask Pro, GitHub project sync and the dictation send reminder.
-- **Updated Codex runtime:** Bundle `@mmmbuto/codex-cli-termux@0.162.1-termux.1`; available models still come from the signed-in account.
-
-Project information can be transferred with JSON files; chat history, running tasks, source files, and credentials stay on each device. See the [0.2.8 release notes](docs/releases/0.2.8.md) for this update.
-
-## Features
-
-
-| Feature | What it does |
+| Goal | How to do it |
 | --- | --- |
-| Projects and chats | Per-project chats and general chats using the default Codex folder; saved history, streaming, interruption, and additional instructions during a task |
-| Invited agents | Claude and Gemini (Antigravity) in the current Codex chat; participant mentions, concurrent replies and individual settings |
-| Fast | Opt-in Fast mode for supported Codex models |
-| Codex Live | Spoken conversation, voice instructions for project work, audible results, microphone mute, and voice selection |
-| Project information transfer | Export and import project IDs, names, and merge history with JSON files; bind local folders separately |
-| Files | Browse, search, read, create, edit, move, rename, and delete files; confirm changes and keep recovery copies |
-| Attachments and images | Attach multiple files, preview images, browse generated image galleries, zoom, swipe, and save originals |
-| Developer tools | Bundled Python/pip, Node.js/npm/npx, and Git; optional Linux development environment; stream output and send input to running commands |
-| Change review | Inspect Git status and differences against HEAD, restore working files, and use recovery copies |
-| Plugins, skills, and MCP | Install and enable plugins, connect accounts, import skill folders, and configure MCP servers |
-| Accounts and limits | Save multiple ChatGPT accounts locally, switch safely with separate chat histories, and see remaining Codex limits as compact and detailed charts |
-| Phone controls | Optionally use Android accessibility to open apps, read screens, tap, type, scroll, and navigate |
-| Floating chat and dictation | Chat over other apps; in the main composer, dictate with live status, partial text, and Done/Cancel controls, keep recognized text in the composer |
-| Preferences | System/English/Korean interface, model and reasoning effort, task permissions, custom instructions, themes, and optional chat icons |
-| Updates | Check public GitHub releases, verify APK integrity and signing compatibility, and open Android’s installation prompt |
+| Find a decision | Open **Search chats** or use `Ctrl/Cmd+K`. Search titles, messages and notes. Choose a project or chat scope. Open a result to read nearby messages, return to the results or jump to the latest reply. |
+| Keep a note | Bookmark a message, then choose **Search chats → Saved → Add note**. Notes stay local unless you explicitly quote them into a message and send it. Quotes are capped at 2,000 characters. |
+| Follow up later | Choose **Add to list** on a saved message. Open **To do** in the sidebar to see what remains. **Mark done** keeps the bookmark and note. Archiving a chat hides its to-do items until you restore it. |
+| Organize chats | Use a chat’s **⋯** menu to rename, fork, pin, archive or export. **Archive** is reversible. Deletion can also remove the original Codex thread when connected. Restore an archived chat from **Search chats → Archive**. |
+| Export a transcript | Choose **Export as Markdown** and a destination in Android. The export contains the full local text, speakers, available timestamps and attachment names. Notes, file contents and credentials stored separately by the app are excluded. Check the conversation itself for secrets before sharing. |
+| Manage queued work | During a group turn, send text to the queue. Pause automatic delivery, tap the count above the composer and edit or move a queued message. Resume explicitly. After an interruption, check uncertain deliveries before sending again. |
+| Inspect activity | **Tools → Activity** shows recorded calls and recent tool steps for this open chat. New calls link back to their replies. **Device stats** compares seven-day windows or this month with the same period last month. |
 
-The interface uses drawers and sheets on phones and multiple panels on larger screens. Light and dark themes include a translucent header, a floating composer, and draggable mobile sheets. Motion follows the device’s reduced-motion preference. Features depend on the runtime, account, Android permissions, and installed commands. A feature without a dedicated screen may still be accessible through Codex tools or configuration.
+Activity totals use up to 200 recent calls per conversation, including archived chats across accounts. Concurrent durations overlap. For remaining quota, open **Settings → Account**. Token billing depends on the provider.
 
-## Install
+### Invite agents
 
-You need an **ARM64 device running Android 10 or later**, an up-to-date Android System WebView, internet access, and an account that can use Codex.
+Add Claude or Gemini (Antigravity) from **+ → Invite agents**. They read the conversation so far. Without a participant mention, everyone can respond concurrently. Use `@codex`, `@claude`, `@gemini` or `@all` to address participants. A mention inside quoted text or a code block does not select a recipient.
 
-### Download the APK
+Use **Participants** to set models, reasoning and permissions. Project mutations run one participant at a time. **Stop** cancels active group replies and pending calls. Claude and Antigravity require the optional Linux environment and provider sign-in under **Settings → Account**. Available options depend on each provider. See [invited agents](docs/invited-agents.md) for setup, permissions and device checks.
 
-Download the **ARM64 APK** from the [latest release](https://github.com/nokryong/mobile-codex/releases/latest). Open the APK and follow Android’s installation prompts. If requested, allow installation from the app you used to download/open it.
+### Shortcuts and preferences
 
-New app versions are published automatically after the `main` workflow passes its tests, builds, and original-key signature verification. Alpha versions are marked as prereleases. A published version is never silently replaced; maintainers must increment both `versionName` and `versionCode` for the next release.
+Swipe from the left edge on a phone or use `Ctrl/Cmd+B` to toggle the sidebar. `Ctrl/Cmd+Shift+O` starts a chat and `/` focuses the composer when you are outside a text field. Choose Fast only on supported models. You can configure provider defaults, aliases and a compatible local model profile, or add a [usage widget](docs/usage-widgets.md) to your home screen.
 
-Normal builds publish installation files to Releases. [Actions runs](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) retain these diagnostic artifacts; an APK artifact is available only for an explicit `apk_only` test run:
+## Files, code and tools
 
-| Artifact | Contents |
-| --- | --- |
-| `mobile-codex-test-apk` | APK and verification files from an explicit test run; extract the ZIP to install. This run does not publish a release. |
-| `ui-check-reports` | Browser check reports and screenshots; no APK. JavaScript/Python test results are in the run logs. |
-| `android-check-reports` | Android test and lint reports; no APK. |
+- **Search and edit.** In **Files**, type a name or a relative path such as `src/sync.js`. In **File content**, press Search to scan supported UTF-8 files up to 256 KiB in the selected workspace. Select a hit to open its line. An unsaved draft or a changed file prevents jumping to an outdated match.
+- **Search limits.** Content search skips common dependency, build and metadata directories and some configuration files. A scan is limited to 3,000 entries, a 12 MiB read budget, 100 matching lines and a 45-second time budget checked between reads. A document provider can take longer to return a file. The editor supports UTF-8 files up to 1 MiB.
+- **Review changes.** Under **Tools → Changes**, compare Git files against HEAD in unified or side-by-side view. Tap a changed line number to draft a comment. Review individual hunks before staging, unstaging or reverting them. The project menu can create a Git worktree in a registered empty folder.
+- **Compare worktrees.** Register two linked local checkouts from the same repository. In the source project, open **Changes → Compare with**. Compare the source HEAD with the other working folder. The list flags paths that also have local edits in the source, so you can review potential overlap. This view leaves files and staging untouched.
+- **Read code and output.** Toggle wrapping on a code block and copy its original text. Use `Ctrl/Cmd+F` in the editor or terminal, then the arrows or `F3` and `Shift+F3` to navigate. Find searches only terminal output. Running commands can accept interactive input.
+- **Recover files.** Document tools make recovery copies before supported edits and for deleted files up to 32 MiB. Whole folders and arbitrary shell changes may be unrecoverable.
+- **Transfer project information.** Export and import project IDs, names and merge history as JSON, then bind each project to a local folder. The transfer excludes source files, chats, credentials and running tasks.
+- **Extend the workspace.** Open **Tools → Plugins · Skills · MCP** to browse plugins, connect servers or import a folder containing `SKILL.md`. Review included scripts before using them. Android must be able to run any stdio command in `config.toml`.
 
-Actions artifact downloads require GitHub sign-in and expire after 7 days. Public release assets remain available without that artifact sign-in requirement. An unsuccessful build does not publish a new release.
-
-### First launch
-
-1. Choose **Connect your ChatGPT account**. Copy the device code and complete sign-in in your browser.
-2. Start a **general chat**, or use **Add project** to choose a folder. Expand a project to see its chats.
-3. For shell access to a local project, enable **Settings → Tools → Allow device file access**.
-4. Choose a model, reasoning effort, and permissions, then send a request. Use **`+`** for attachments, **`@`** for files/apps, and **`$`** for skills.
-5. Choose **Settings → General → Language** to follow the device language or select English/Korean. Chats and file contents are not translated or reset.
-
-The lower-left quota ring opens **Settings → Account**. From there you can add or switch ChatGPT accounts. Credentials remain in app-private storage, and each account only sees its own saved chats.
-
-Saved chats can be opened without signing in or starting the runtime. Removing or unlinking a project moves its chats into general chats without deleting the folder or its files. General chats use the existing app-private workspace, displayed as **Codex**, without needing a project. Temporary loss of folder access does not move chats; reconnect the folder in that case.
-
-Unrelated chats and projects can be deleted or renamed while another chat is running. Deleting the running chat or its project remains blocked until that task stops.
-
-If sign-in fails and **Send error report** is available, open it to preview the anonymous report. It can show the step that failed and a category such as timeout or permission denied. Sending is optional and creates or updates a public GitHub issue. The report excludes account details, tokens, paths, raw logs, and conversations.
-
-### Update an existing installation
-
-Use **Settings → Updates** to check public releases. The app verifies the APK checksum, package, version, and certificate before opening Android’s installer. Installation requires your confirmation.
-
-`main` builds use the registered original signing key and verify its certificate fingerprint. Missing or incorrect signing configuration stops publication. Older CI builds created before this configuration may have incompatible temporary debug signatures. Uninstalling the app deletes its internal chats, sign-in data, and recovery copies, so do not uninstall just to troubleshoot an update without preserving needed data.
-
-Since 0.1.7 the application ID is `dev.mobilecodex.app`. Older builds with a different ID install as a separate app. See [updates and releases](docs/app-updates.md).
-
-## Using the app
+## Voice, Linux and device features
 
 ### Codex Live
 
-Tap the Live waveform button beside dictation to speak with Codex in the current chat. Ask it to read or edit project files and hear the results; existing project permissions and approvals still apply. Voice settings offer a collapsible list, language preference, and reconnect on Apply. Ending the call releases the microphone without cancelling an active task.
+Tap the Live waveform to speak with Codex, give project instructions and hear results. You can mute the microphone, choose a voice and language, or end the call from the notification. Ending voice leaves an active task running. Use speech or the normal composer to start a task. Text entered inside Live can receive a spoken acknowledgement without starting work.
 
-An active voice conversation continues when switching apps or locking the screen. Tap the Codex Live notification to return, or use its End action to stop voice only.
-
-For task instructions, use speech or the normal chat composer: text entered inside Live can receive a spoken acknowledgement without starting the requested task. See [voice input](docs/voice-input.md).
-
-### Inviting Claude and Gemini
-
-Every chat starts with Codex. Use **+ → Invite agents** in the composer to add Claude and/or Gemini (Antigravity) to the current chat. Invited agents read the conversation so far. Without a mention, everyone answers concurrently, displayed in first-output order; `@codex`, `@claude`, `@gemini`, or `@all` call specific participants. Stop cancels all replies and pending calls. A new instruction to an active Codex turn stops the other participants.
-
-The **Participants** button in the header opens a right-hand panel. Tap a name to choose its model and reasoning; Codex shares the composer's settings. Each invited agent has project permissions and an approval mode: ask or allow all. Claude also offers its native auto review when supported. Project mutations run one participant at a time.
-
-Claude and Antigravity use the app's optional Linux environment. Enable it, then install and sign in from **Settings → Account**. No external Termux app is required. Model options come from each provider; unavailable providers fail explicitly. See [invited agents](docs/invited-agents.md) for details and device checks.
-
-### Project information transfer
-
-Use project information export/import to transfer IDs, names, and merge history with a JSON file. Connect each project to its local folder after importing. Source files, chats, credentials, and running tasks stay on their original device.
-
-### Plugins, skills, and MCP
-
-Open **Plugins · Skills · MCP** in the sidebar.
-
-- **Plugins:** Browse marketplaces and details, install/enable plugins, and connect additional accounts when prompted.
-- **Skills:** Import a folder with `SKILL.md` directly inside it. Scripts, references, and assets are copied too. Select a skill with `$` in chat.
-- **MCP:** Inspect server status and tools, connect with OAuth where supported, or edit `config.toml`. Commands for stdio servers must run on Android.
+Live uses the bundled engine by default. After installing Linux, you can select **Use Linux Codex for Live**. The setting is preserved if startup fails. Optional Android speech recognition may use the network. Offline playback is available for Linux Live. See [voice and device checks](docs/voice-input.md).
 
 ### Optional Linux development environment
 
-Open **Settings → Tools → Linux environment** to download and install Arch Linux ARM on demand, then turn on **Use Linux environment**. The root filesystem is a separate download of about 152 MB; it is not included in the APK. The installer checks free space and download integrity, and offers cancellation and retry.
+Open **Settings → Tools → Linux environment** to download and install Arch Linux ARM on demand, then turn on **Use Linux environment**. The root filesystem is a separate download of about 152 MB. The installer checks free space and download integrity, and offers cancellation and retry.
 
 When enabled, text chat can use the official OpenAI Linux ARM64 Codex CLI with your existing ChatGPT account. The app checks CLI downloads against their SHA-512 integrity metadata, verifies that the app-server initializes, and switches runtimes when idle. Refreshing the model list queries the selected runtime. Live voice uses the bundled Android engine by default. To use the official Linux model catalogue in Live, turn on **Use Linux Codex for Live** after enabling the Linux environment. If the selected Linux engine cannot start, the voice session shows the error. The bundled engine can still handle text chat when Linux is unavailable.
 
@@ -243,12 +125,32 @@ Device-specific behavior depends on Android, WebView, and permissions. See [veri
 - **Command compatibility:** Python, JavaScript, and Android-compatible packages are supported. A compiler, JDK, Perl, and SSH client are not bundled. The optional Linux environment supports additional ARM64 Linux tools installed inside it; Windows/x86 executables, kernel services, and all desktop software are not supported.
 - **Storage:** Shared storage can restrict execution and symbolic links. App-internal paths work better for npm installations and Git operations. General chats use an internal working folder.
 - **Editing and recovery:** The built-in editor supports UTF-8 text up to 1 MiB. Document tools copy files before modification and deleted files up to 32 MiB, but cannot recover every shell change or entire deleted directory. These editor limits do not restrict ordinary Codex tools or shell commands.
-- **Terminal:** Supports interactive process input and streaming text output. It is not a full-screen terminal emulator. Git commit/worktree management and scheduled automation do not have dedicated screens.
+- **Terminal:** Supports interactive process input and streaming text output. It is not a full-screen terminal emulator. Git commits and scheduled automation do not have dedicated screens.
 - **Background work:** A foreground service helps keep tasks running, but device battery management can still interrupt them.
+
+## Releases and checks
+
+The [Android workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) publishes a new version from `main` after the checks, build and original signing certificate verification succeed. Alpha builds are prereleases. Published assets are immutable. For the next release, increment `versionName` and `versionCode` and add the bilingual notes under [docs/releases](docs/releases/). Those notes ship inside the APK and appear on GitHub.
+
+Use the public [Releases page](https://github.com/nokryong/mobile-codex/releases) for installation. The `ui-check-reports` and `android-check-reports` Actions artifacts hold diagnostics for seven days. Only a manual `apk_only` run produces a `mobile-codex-test-apk` artifact. These artifacts require GitHub sign-in.
+
+Recent releases introduced [verified update prefetching](docs/releases/0.5.2.md), [Linux Live audio and recovery](docs/releases/0.5.1.md), the [Live character fix](docs/releases/0.4.9.md), [Linux Live and translation fixes](docs/releases/0.4.8.md) and [Python and Linux setup fixes](docs/releases/0.4.7.md). Thanks to [WikiSteve](https://github.com/WikiSteve) and [nightshadecf](https://github.com/nightshadecf) for their contributions.
+
+<details>
+<summary>Earlier chat, Git, skills and image screens</summary>
+
+<p>
+  <img width="24%" alt="General chat" src="https://github.com/user-attachments/assets/14dd8782-58eb-4784-96bc-aaa190adfa87" />
+  <img width="24%" alt="Git clone" src="https://github.com/user-attachments/assets/84b311d7-c584-4107-a09e-07862b11797d" />
+  <img width="24%" alt="Skill selection" src="https://github.com/user-attachments/assets/e2ca66de-9ac6-4044-89c5-4daf41c8e308" />
+  <img width="24%" alt="Image generation" src="https://github.com/user-attachments/assets/7beb3213-9051-4fc8-9051-40ff5fc45a5a" />
+</p>
+
+</details>
 
 ## Build from source
 
-Install JDK 17, Android SDK Platform 35, Build Tools 35.0.0, NDK 28.2.13676358, Python 3, and Node.js 20+. Set `ANDROID_HOME` to your SDK directory.
+Build on Linux or a WSL Linux filesystem to exercise the POSIX path and symbolic link tests. Install JDK 17, Android SDK Platform 35, Build Tools 35.0.0, NDK 28.2.13676358, Python 3, and Node.js 22.23.4 (see .nvmrc). Set `ANDROID_HOME` to your SDK directory.
 
 ```sh
 python3 tools/prepare_runtime.py
@@ -257,13 +159,14 @@ python3 tools/build_native.py --ndk "$ANDROID_HOME/ndk/28.2.13676358"
 python3 tools/prepare_devtools.py
 npm ci --ignore-scripts
 npm test
+npm run test:project-transfer
 npx playwright install --with-deps chromium
 npm run test:layout
 python3 -m unittest discover -s tests -p 'test_*.py'
 ./gradlew assembleDebug testDebugUnitTest lintDebug assembleDebugAndroidTest
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 <details>
 <summary>Signing and physical-device tests</summary>

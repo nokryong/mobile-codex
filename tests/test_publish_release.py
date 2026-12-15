@@ -5,12 +5,28 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('publish_release', Path(__file__).parents[1] / 'tools/publish_release.py')
 release = importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
 
 class PublishReleaseTests(unittest.TestCase):
+    def test_offline_notes_must_match_the_release_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / '0.6.0.md'
+            apk = Path(directory) / 'example.apk'
+            source.write_bytes('## 한국어\n\n변경 사항\n\n## English\n\nChanges\n'.encode())
+            for contents in (None, b'older release', source.read_bytes().replace(b'Changes', b'Outdate')):
+                with zipfile.ZipFile(apk, 'w') as archive:
+                    if contents is not None:
+                        archive.writestr('assets/legal/release.md', contents)
+                with self.assertRaisesRegex(ValueError, 'Release notes'):
+                    release.verify_packaged_notes(apk, source)
+            with zipfile.ZipFile(apk, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr('assets/legal/release.md', source.read_bytes())
+            release.verify_packaged_notes(apk, source)
+
     def test_existing_public_version_is_not_overwritten(self):
         env={'GITHUB_REPOSITORY':'example/app','GITHUB_SHA':'abc','GITHUB_REF':'refs/heads/main','GITHUB_EVENT_NAME':'push'}
         with patch.dict(os.environ,env), patch.object(release,'validate_assets',return_value=({'versionName':'0.1.12-alpha'},[])), patch.object(release,'gh',return_value=json.dumps([[{'tag_name':'v0.1.12-alpha','draft':False}]])) as gh:

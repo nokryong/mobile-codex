@@ -262,6 +262,42 @@ public class AgentEngineTest {
         assertEquals(3,launches().size());
         assertEquals(0,call("state",obj()).getJSONArray("queuedMessages").length());
     }
+    @Test public void explicitPauseSurvivesAppendEditMoveAndRetryWithoutInterruptingCurrentWork() throws Exception {
+        beginGroup("@claude initial");
+        JSONObject first = queued("queue-first", "@claude one");
+        JSONObject second = queued("queue-second", "@claude two");
+        JSONObject scope = obj("expectedThreadId", first.getString("expectedThreadId"), "workspaceKey", "");
+        call("chat.queue.add", first);
+        JSONObject edit = new JSONObject(scope.toString()).put("id", "queue-second")
+            .put("expectedText", "@claude two").put("text", "@gemini revised");
+        fails(() -> call("chat.queue.edit", edit));
+        call("chat.queue.pause", scope);
+        call("chat.queue.add", second);
+        assertFalse(call("state", obj()).getBoolean("queueArmed"));
+        call("chat.queue.edit", edit);
+        fails(() -> call("chat.queue.edit", edit));
+        call("chat.queue.add", second);
+        JSONObject move = new JSONObject(scope.toString()).put("id", "queue-second").put("expectedText", "@gemini revised")
+            .put("neighborId", "queue-first").put("step", -1);
+        fails(() -> call("chat.queue.move", new JSONObject(move.toString()).put("neighborId", "unknown")));
+        call("chat.queue.move", move);
+        assertEquals("@gemini revised", call("state", obj()).getJSONArray("queuedMessages").getJSONObject(0).getString("text"));
+        agentEvent("claude", "final", obj("text", "done", "sessionId", "c"));
+        assertFalse(call("state", obj()).getBoolean("queueArmed"));
+        assertEquals(1, launches().size());
+        call("chat.queue.run", scope);
+        waitFor(() -> launches().size() == 2);
+        assertEquals("gemini", launches().get(1).getString("memberId"));
+        call("chat.queue.pause", scope);
+        call("chat.queue.run", scope);
+        assertEquals(2, launches().size());
+        agentEvent("gemini", "final", obj("text", "done", "sessionId", "g"));
+        waitFor(() -> launches().size() == 3);
+        assertEquals("claude", launches().get(2).getString("memberId"));
+        agentEvent("claude", "final", obj("text", "done", "sessionId", "c"));
+        assertEquals(0, call("state", obj()).getJSONArray("queuedMessages").length());
+    }
+
     @Test public void queuePausesOnFailureAndRejectsStaleScopeOrAttachments()throws Exception{
         beginGroup("@claude initial");
         JSONObject request=queued("queue-failure","@gemini next");
@@ -510,6 +546,48 @@ public class AgentEngineTest {
         agentEvent("claude","final",obj("text","검토 완료","sessionId","c-native"));
         assertEquals(16,turns().size()+launches().size());
         assertFalse(call("state",obj()).getBoolean("busy"));assertTrue(leases().isEmpty());
+    }
+    @Test public void workLogExposesOnlyAllowedOperationMetadataAndOutcome() throws Exception {
+        assertNull(Engine.workStep("room", obj("type", "reasoning", "text", "private"), true));
+        assertNull(Engine.workStep("room", obj("type", "agentMessage", "text", "private"), true));
+        assertNull(Engine.workStep("", obj("type", "webSearch"), true));
+        JSONObject item = obj("type","commandExecution","command","private","aggregatedOutput","private",
+            "id","item-1","status","completed","exitCode",1);
+        JSONObject step = Engine.workStep("room", item, true);
+        assertEquals("failed", step.getString("status"));
+        assertEquals("room", step.getString("threadId"));
+        assertEquals(4, step.length());
+        assertFalse(step.toString().contains("private"));
+        assertEquals("running",Engine.workStep("room",obj("type","fileChange"),false).getString("status"));
+    }
+    @Test public void editingSessionMetadataDuringStreamingRetainsTheFinalReplyAndClock() throws Exception {
+        beginGroup("@claude question");
+        agentEvent("claude", "delta", obj("text", "first"));
+        JSONObject snapshot = call("state", obj());
+        String id = snapshot.getString("threadId");
+        call("chat.rename", obj("id", id, "title", "New title"));
+        agentEvent("claude", "delta", obj("text", " second"));
+        assertEquals("first second", agentMessage(call("state", obj()), "claude").getString("text"));
+        call("chat.pin", obj("id", id, "enabled", true));
+        call("chat.bookmark", obj("id", id, "messageId", snapshot.getJSONArray("messages").getJSONObject(0).getString("id"), "enabled", true));
+        agentEvent("claude", "final", obj("text", "complete reply", "sessionId", "native"));
+        JSONObject reply = agentMessage(call("state", obj()), "claude");
+        assertEquals("complete reply", reply.getString("text"));
+        assertEquals("complete", reply.getString("status"));
+        assertTrue(reply.has("workMs"));
+        Engine reopened = new Engine(context);
+        try {
+            JSONObject restored = handleReopened(reopened, id);
+            assertEquals("complete reply", agentMessage(restored, "claude").getString("text"));
+            assertEquals(reply.getString("id"), restored.getJSONArray("invocations").getJSONObject(0).getString("messageId"));
+        } finally { reopened.io.shutdownNow(); }
+    }
+    private JSONObject handleReopened(Engine reopened, String id) throws Exception {
+        CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        reopened.handle("chat.resume", obj("id", id), (state, error) -> {
+            if (error == null) result.complete(state); else result.completeExceptionally(error);
+        });
+        return result.get(5, TimeUnit.SECONDS);
     }
     @Test public void providerFailureAndLateCancelledEventsCannotStopOrChangePeers()throws Exception{
         beginGroup("질문");

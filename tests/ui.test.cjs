@@ -32,9 +32,244 @@ function setup(overrides = {}, options = {}) {
   w.Native.locale = () => JSON.stringify({choice:options.language || 'ko',systemLanguage:options.systemLanguage || 'ko'});
   w.Native.textSize = () => JSON.stringify({percent:options.textSize ?? 100});
   w.eval(fs.readFileSync(root+'translations.js','utf8')); w.eval(fs.readFileSync(root+'locale.js','utf8'));
-  w.eval(fs.readFileSync(root+'ui-core.js','utf8')); w.eval(fs.readFileSync(root+'app.js','utf8'));
+  for (const script of ['ui-core.js','chat-library.js','code-review.js','work-log.js','text-find.js',...(options.agents ? ['agents-ui.js'] : []),'app.js']) w.eval(fs.readFileSync(root+script,'utf8'));
   return {w,calls,responses,snapshot,frames};
 }
+test('installed notes use the packaged language section offline and never interpret HTML',async()=>{
+ const notes='# 0.6.0\n\n## 한국어\n\n### 대화\n\n- 글 찾기\n\n## English\n\n### Chat\n\n- Find <img src=x> text';
+ for(const language of ['en','ko']) {
+   const {w,calls}=setup({'updates.notes':()=>({notes:language==='en'?notes.replaceAll('\n','\r\n'):notes})},{language});await tick();
+   const details=w.document.getElementById('installed-changes'), result=w.document.getElementById('installed-notes');
+   details.open=true;await tick();
+   assert.equal(result.querySelector('h4').textContent,language==='en'?'Chat':'대화');
+   assert.equal(result.querySelectorAll('li').length,1);assert.equal(result.querySelector('img'),null);
+   assert.equal(result.querySelector('li').textContent,language==='en'?'Find <img src=x> text':'글 찾기');
+   details.open=false;await tick();details.open=true;await tick();
+   assert.equal(calls.filter(m=>m.action==='updates.notes').length,1);
+   assert.equal(calls.some(m=>m.action==='updates.check'||m.action==='updates.download'),false);
+ }
+});
+test('device activity labels prior periods and discards late answers after a date range change',async()=>{
+ const pending=[];
+ const {w}=setup({'chat.activity':m=>new Promise(resolve=>pending.push({m,resolve}))},{language:'en'});
+ await tick();const d=w.document;
+ d.getElementById('usage-activity').click();await tick();
+ d.querySelector('[data-period=week]').click();await tick();
+ assert.deepEqual(pending.map(p=>p.m.args.period),['month','week']);
+ const row=n=>({from:123400000,to:567800000,total:{calls:n,completed:n,failed:0,interrupted:0,timed:1,workMs:1000},agents:{codex:{calls:n}}});
+ pending[1].resolve({current:row(8),previous:row(11)});await tick();
+ pending[0].resolve({current:row(888),previous:row(111)});await tick();
+ const panel=d.getElementById('activity-summary');
+ assert.match(panel.textContent,/Down by 3/);assert.doesNotMatch(panel.textContent,/888/);
+ assert.equal(panel.querySelector('progress').value,8);assert.equal(panel.querySelector('progress').max,11);
+});
+test('activity merges step outcomes, ignores foreign and private events, and returns to filtered call history', async () => {
+ const {w,snapshot,calls}=setup({'chat.locate':()=>({threadId:'t',messages:historyMessages(1,40),messageHistory:{...historyMeta(0),afterId:'m40'}})});
+ await tick(); const d=w.document, message=(name,data)=>w.mobileCodexEvent(name,{threadId:'t',...data});
+ const invocations=[{agent:'claude',startedAt:1234,workMs:3456,status:'completed',messageId:'m2',callers:['user']}];
+ message('state',{...snapshot,invocations});
+ message('activity.step',{id:'s',kind:'commandExecution',status:'running',command:'private'});
+ message('activity.step',{id:'s',kind:'commandExecution',status:'failed',output:'private'});
+ message('agent.event',{method:'item/started',params:{item:{type:'reasoning',text:'private'}}});
+ message('tool',{name:'mobile_read',path:'src/index.js',query:'private'});
+ message('tool',{threadId:'other',name:'mobile_list',path:'private'});
+ d.getElementById('show-activity').click(); await tick();
+ const list=d.getElementById('event-log');
+ assert.equal(list.querySelectorAll('.work-row').length,3);
+ assert.doesNotMatch(list.textContent,/private|실행 중/);
+ assert.match(list.textContent,/src\/index.js/);
+ d.querySelector('[data-activity-mode=issues]').click();
+ assert.equal(list.children.length,1);assert.match(list.textContent,/실패/);
+ d.querySelector('[data-activity-mode=calls]').click();
+ const query=d.getElementById('activity-query');query.value='CLAUDE';query.dispatchEvent(new w.Event('input'));
+ list.querySelector('button').click();await tick();
+ assert.equal(d.querySelector('.search-target').dataset.id,'m2');
+ assert.equal(d.getElementById('back-to-results').hidden,true);
+ d.getElementById('back-to-activity').click();await tick();
+ assert.equal(d.getElementById('activity-dialog').open,true);
+ assert.equal(query.value,'CLAUDE');assert.equal(list.children.length,1);
+ w.mobileCodexEvent('state',{...snapshot,threadId:'other'});
+ assert.equal(query.value,'');assert.doesNotMatch(list.textContent,/src|Claude/);
+ assert.equal(calls.some(m=>m.action==='chat.send'),false);
+});
+test('replying from a speaker label uses a current participant and keeps the existing draft',async()=>{
+ const {w,snapshot,calls}=setup({}, {agents:true}); await tick(); const d=w.document;
+ const room={...snapshot,agents:[{id:'claude',name:'Review',enabled:true}],messages:[{id:'assistant',agent:'claude',agentName:'Review',role:'assistant',text:'Reply'}]};
+ w.mobileCodexEvent('state',room);
+ const field=d.getElementById('prompt'); field.value='my unsent question'; field.setSelectionRange(0,4);
+ d.querySelector('.agent-reply').click(); await tick();
+ assert.equal(field.value,'@claude my unsent question');
+ d.querySelector('.agent-reply').click();await tick();assert.equal(field.value,'@claude my unsent question');
+ w.mobileCodexEvent('state',{...room,agents:[]});
+ assert.equal(d.querySelector('.agent-reply'),null);
+ assert.equal(calls.some(m=>m.action==='chat.send'),false);
+});
+test('starter prompts append without discarding a draft or submitting it',async()=>{
+ const {w,calls}=setup();await tick();const d=w.document,field=d.getElementById('prompt');
+ field.value='in progress';const choice=d.querySelector('[data-prompt]');choice.click();
+ assert.equal(field.value,'in progress\n\n'+choice.dataset.prompt);
+ assert.equal(calls.some(m=>m.action==='chat.send'),false);
+});
+test('chat search ignores stale and composing queries and renders snippets as inert text', async () => {
+ const responses = [];
+ const {w,snapshot,calls}=setup({'chat.search':m=>new Promise(resolve=>responses.push({m,resolve}))});
+ await tick();
+ const d=w.document, search=d.getElementById('library-query');
+ w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'t',title:'My chat'}]});
+ d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}));
+ await tick();
+ assert.ok(d.getElementById('library-dialog').open);
+ search.dispatchEvent(new w.CompositionEvent('compositionstart'));
+ search.value='가'; search.dispatchEvent(new w.InputEvent('input',{isComposing:true}));
+ search.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',isComposing:true}));
+ await tick(); assert.equal(responses.length,1);
+ search.value='각'; search.dispatchEvent(new w.CompositionEvent('compositionend'));
+ search.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter'})); await tick();
+ assert.equal(responses[1].m.args.query,'각');
+ responses[1].resolve({hits:[{threadId:'t',messageId:'m',speaker:'Ada',snippet:'<img src=x>각',note:'<script>unsafe</script>'}]});
+ responses[0].resolve({hits:[{threadId:'t',snippet:'stale hit'}]}); await tick();
+ const result=d.getElementById('library-results');
+ assert.equal(result.querySelector('img,script'),null);
+ assert.equal(result.querySelector('mark').textContent,'각');
+ assert.doesNotMatch(result.textContent,/stale/);
+ assert.equal(calls.some(c=>c.action==='chat.send'||c.action==='chat.resume'),false);
+});
+test('historical result keeps reading position across tail snapshots and supports forward paging and live return', async () => {
+ const {w,snapshot,calls}=setup({
+  'chat.search':()=>({hits:[{threadId:'t',messageId:'m2',snippet:'Message 2'}]}),
+  'chat.locate':m=>m.args.after?{threadId:'t',messages:historyMessages(41,80),messageHistory:{...historyMeta(41),afterId:'m80'}}:
+    {threadId:'t',messages:historyMessages(1,40),messageHistory:{...historyMeta(0),afterId:'m40'}}
+ });
+ await tick();
+ const d=w.document, tail={...snapshot,sessions:[{id:'t',title:'Thread'}],messages:historyMessages(61,100),messageHistory:historyMeta(61)};
+ w.mobileCodexEvent('state',tail);
+ d.getElementById('search-chats').click();await tick();
+ d.querySelector('.library-hit').click();await tick();
+ assert.equal(d.querySelector('.search-target').dataset.id,'m2');
+ w.mobileCodexEvent('state',{...tail,messages:historyMessages(62,101),messageHistory:historyMeta(62,101)});
+ w.mobileCodexEvent('message.delta',{threadId:'t',id:'m101',delta:' live'});
+ assert.ok(d.querySelector('[data-id="m2"]')); assert.equal(d.querySelector('[data-id="m101"]'),null);
+ d.getElementById('load-newer').click();await tick();
+ assert.deepEqual(calls.filter(c=>c.action==='chat.locate').at(-1).args,{threadId:'t',messageId:'m40',after:true});
+ assert.equal(d.querySelector('.search-target').dataset.id,'m41');
+ d.getElementById('exit-reading').click();await tick();
+ assert.match(d.querySelector('[data-id="m101"]').textContent,/live/);
+ assert.equal(d.getElementById('reading-location').hidden,true);
+ assert.equal(d.querySelector('[data-id="m2"]'),null);
+ assert.equal(calls.some(c=>c.action==='chat.history'||c.action==='chat.send'),false);
+});
+test('pinning stays within its section, archived chats are restorable and new replies are marked once',async()=>{
+ const {w,snapshot,calls}=setup({'chat.search':m=>({hits:m.args.mode==='archive'?[{threadId:'hidden'}]:[]})});
+ await tick();const d=w.document;
+ const state={...snapshot,sessions:[{id:'a',title:'A'},{id:'b',title:'B',pinned:true},{id:'hidden',title:'Archived',archived:true}]};
+ w.mobileCodexEvent('state',state);
+ assert.deepEqual([...d.querySelectorAll('#sessions .session-title')].map(el=>el.textContent),['B','A']);
+ const next={...state,sessions:state.sessions.map(s=>s.id==='a'?{...s,lastReplyId:'new'}:s)};
+ w.mobileCodexEvent('state',next); assert.equal(d.querySelectorAll('.session-unread').length,1);
+ const unchanged=d.querySelector('.session-row');
+ w.mobileCodexEvent('state',{...next,status:'streaming'}); assert.equal(unchanged,d.querySelector('.session-row'));
+ w.mobileCodexEvent('state',{...next,threadId:'a'}); w.mobileCodexEvent('state',next);
+ assert.equal(d.querySelectorAll('.session-unread').length,0);
+ d.getElementById('search-chats').click(); await tick(); d.querySelector('[data-library-mode="archive"]').click(); await tick();
+ d.querySelector('.library-hit').click(); await tick();
+ assert.deepEqual(calls.find(c=>c.action==='chat.archive').args,{id:'hidden',enabled:false});
+ assert.equal(calls.some(c=>c.action==='chat.delete'||c.action==='chat.resume'),false);
+});
+test('to-do list counts visible chats and toggles only the marker without sending a turn or note',async()=>{
+ let pending=true;
+ const {w,snapshot,calls}=setup({
+   'chat.search':m=>({hits:m.args.mode==='pending'&&!pending?[]:[{threadId:'t',messageId:'a',snippet:'first reply',note:'private note',saved:true,pending}]}),
+   'chat.followUp':m=>{pending=m.args.enabled;return {ok:true};}
+ });
+ await tick();const d=w.document;
+ const badge=d.getElementById('pending-chats');
+ assert.equal(badge.hidden,true);
+ w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'t',title:'thread',pendingFollowUps:1},{id:'u',archived:true,pendingFollowUps:2}]});
+ assert.equal(badge.hidden,false);assert.equal(d.getElementById('pending-count').textContent,'1');
+ badge.click();await tick();
+ assert.equal(d.querySelector('[data-library-mode="pending"]').getAttribute('aria-pressed'),'true');
+ d.querySelector('.library-todo').click();await tick();await tick();
+ assert.equal(d.querySelector('.library-todo'),null);
+ assert.ok(d.querySelector('.library-empty'));
+ d.querySelector('[data-library-mode="saved"]').click();await tick();
+ assert.match(d.querySelector('.library-note').textContent,/private note/);
+ d.querySelector('.library-todo').click();await tick();await tick();
+ assert.deepEqual(calls.filter(c=>c.action==='chat.followUp').map(c=>c.args),[
+   {id:'t',messageId:'a',enabled:false},{id:'t',messageId:'a',enabled:true}
+ ]);
+ assert.equal(calls.some(c=>['chat.bookmark','chat.send','chat.queue.add'].includes(c.action)),false);
+});
+test('quote keeps the existing draft, does not send, and bookmarks never include message bodies',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ const state={...snapshot,messages:[{id:'a',role:'assistant',agent:'claude',agentName:'Ada',text:'@gemini one\ntwo'}]};
+ w.mobileCodexEvent('state',state);
+ const prompt=d.getElementById('prompt');prompt.value='my unsent reply';
+ d.querySelector('.message-quote').click(); await tick();
+ assert.equal(prompt.value,'my unsent reply\n\n> Ada\n> @gemini one\n> two\n\n');
+ d.querySelector('.message-bookmark').click();await tick();
+ assert.deepEqual(calls.find(c=>c.action==='chat.bookmark').args,{id:'t',messageId:'a',enabled:true});
+ w.mobileCodexEvent('state',{...state,savedMessageIds:['a']});
+ assert.equal(d.querySelector('.message-bookmark').getAttribute('aria-pressed'),'true');
+ w.mobileCodexEvent('state',{...snapshot,threadId:'different'});assert.equal(prompt.value,'');
+ w.mobileCodexEvent('state',state);assert.match(prompt.value,/my unsent reply/);
+ assert.equal(calls.some(c=>c.action==='chat.send'||c.action==='chat.steer'||c.action==='chat.queue.add'),false);
+});
+test('conversation export sends only its identity to the picker after explicit confirmation',async()=>{
+ let approve=false;
+ const {w,snapshot,calls}=setup({}, {confirm:()=>approve,language:'en'});await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'t',title:'Private conversation'}]});
+ for(const allowed of [false,true]){
+  approve=allowed;
+  d.querySelector('.session-more').click();await tick();
+  [...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='Export as Markdown').click();await tick();
+  assert.equal(calls.filter(c=>c.action==='ui.chat.export').length,Number(allowed));
+ }
+ assert.deepEqual(calls.find(c=>c.action==='ui.chat.export').args,{id:'t'});
+});
+test('a pause in flight prevents repeated taps from resuming delivery on an early snapshot',async()=>{
+ let finish;
+ const {w,calls,snapshot}=setup({'chat.queue.pause':()=>new Promise(resolve=>{finish=resolve;})});
+ await tick();const d=w.document;
+ const room={...snapshot,queuedMessages:[{id:'first',text:'one',status:'queued'}]};
+ w.mobileCodexEvent('state',{...room,queueArmed:true});
+ d.getElementById('chat-queue-details').click();await tick();
+ d.getElementById('queue-switch').click();await tick();
+ w.mobileCodexEvent('state',{...room,queueArmed:false});
+ assert.equal(d.getElementById('queue-switch').disabled,true);
+ d.getElementById('queue-switch').click();d.getElementById('chat-queue-run').click();
+ finish({});await tick();
+ assert.equal(calls.filter(m=>m.action==='chat.queue.pause').length,1);
+ assert.equal(calls.some(m=>m.action==='chat.queue.run'),false);
+ assert.equal(d.getElementById('queue-switch').disabled,false);
+});
+test('returning to chat search restores results loaded past the first page',async()=>{
+ const {w,calls,snapshot}=setup({
+  'chat.search':m=>m.args.cursor?{hits:[{threadId:'t',messageId:'m2',snippet:'second match'}]}:
+    {hits:[{threadId:'t',messageId:'m1',snippet:'first match'}],cursor:{threadId:'t',index:1}},
+  'chat.locate':()=>({threadId:'t',messages:historyMessages(1,2),messageHistory:historyMeta(0,2)})});
+ await tick();const d=w.document;
+ w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'t',title:'Results'}]});
+ d.getElementById('search-chats').click();await tick();
+ d.querySelector('.library-more').click();await tick();
+ d.querySelectorAll('.library-hit')[1].click();await tick();
+ d.getElementById('back-to-results').click();await tick();await tick();
+ assert.equal(d.querySelectorAll('.library-hit').length,2);
+ assert.equal(calls.filter(c=>c.action==='chat.search').length,4);
+});
+test('paused queue changes use the exact displayed message and neighbor and never resume delivery',async()=>{
+ const {w,snapshot,calls}=setup();await tick();const d=w.document;
+ const state={...snapshot,busy:true,agentRun:{active:['claude']},queuedMessages:[
+  {id:'first',text:'one',status:'queued'},{id:'second',text:'two',status:'queued'}]};
+ w.mobileCodexEvent('state',{...state,queueArmed:true});assert.equal(d.querySelector('.queue-move'),null);
+ d.getElementById('chat-queue-run').click();await tick();assert.ok(calls.some(c=>c.action==='chat.queue.pause'));
+ w.mobileCodexEvent('state',{...state,queueArmed:false});
+ d.querySelector('.queue-move').click();await tick();
+ assert.deepEqual(calls.find(c=>c.action==='chat.queue.move').args,{id:'first',expectedThreadId:'t',workspaceKey:'',expectedText:'one',step:1,neighborId:'second'});
+ [...d.querySelectorAll('.queue-controls button')].find(b=>b.textContent==='편집').click();await tick();
+ d.getElementById('queue-edit-text').value='a\nnew text';d.getElementById('queue-edit-save').click();await tick();
+ assert.deepEqual(calls.find(c=>c.action==='chat.queue.edit').args,{id:'first',expectedThreadId:'t',workspaceKey:'',expectedText:'one',text:'a\nnew text'});
+ assert.equal(calls.some(c=>c.action==='chat.queue.run'||c.action==='chat.send'),false);
+});
 test('a Codex widget opens usage settings and keeps the existing chat draft',async()=>{
  const {w,calls}=setup();await tick();
  w.document.getElementById('prompt').value='unsent draft';calls.length=0;
@@ -1445,6 +1680,40 @@ test('change preview renders file text safely and restore uses its exact token a
  w.document.querySelector('#changes-list button').click();await tick();assert.equal(w.document.querySelectorAll('#change-diff img').length,0);assert.match(w.document.getElementById('change-diff').textContent,/<img/);
  w.document.getElementById('change-restore').click();await tick();const r=calls.find(x=>x.action==='changes.restore');assert.equal(r.args.token,'review-1');assert.equal(r.args.workspaceKey,'project-a');
 });
+test('linked worktree comparisons are explicit, scoped and read-only even when local edits overlap',async()=>{
+ const {w,calls,snapshot}=setup({
+   'changes.list':()=>({entries:[{path:'a.txt', status:'M'}]}),
+   'changes.preview':()=>({path:'a.txt',token:'source',before:'original',after:'draft',canRestore:true}),
+   'changes.worktree.list':()=>({entries:[{path:'b.txt',overlap:true}],base:'1234567890',reviewId:'view'}),
+   'changes.worktree.preview':()=>({path:'b.txt',before:'original',after:'proposal',canRestore:true})
+ });
+ await tick();const d=w.document;
+ const projects=[{key:'root',name:'Root'},{key:'missing',name:'Unavailable',available:false},
+   {key:'other',name:'Candidate',bindings:[{key:'other',name:'Folder'},{key:'unbound',hasLocalFolder:false}]}];
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'root'},projects});
+ d.getElementById('show-changes').click();await tick();
+ const target=d.getElementById('changes-target');
+ assert.deepEqual([...target.options].map(o=>o.value),['','other']);
+ assert.equal(calls.some(c=>c.action==='changes.worktree.list'),false);
+ target.value='other';target.dispatchEvent(new w.Event('change'));await tick();
+ assert.deepEqual(calls.find(c=>c.action==='changes.worktree.list').args,{workspaceKey:'root',expectedThreadId:'t',destinationKey:'other'});
+ assert.ok(d.querySelector('.review-overlap'));
+ d.querySelector('#changes-list button').click(); await tick();
+ assert.deepEqual(calls.find(c=>c.action==='changes.worktree.preview').args,{workspaceKey:'root',expectedThreadId:'t',destinationKey:'other',reviewId:'view',path:'b.txt'});
+ assert.match(d.getElementById('change-diff').textContent,/proposal/);
+ assert.equal(d.getElementById('worktree-legend').hidden,false);
+ assert.equal(d.getElementById('change-hunks').hidden,true);
+ const restore=d.getElementById('change-restore');
+ assert.ok(restore.hidden && restore.disabled);
+ restore.click();await tick();
+ assert.equal(calls.some(c=>c.action==='changes.restore'||c.action==='projects.select'),false);
+ d.getElementById('changes-refresh').click();await tick();
+ assert.equal(calls.filter(c=>c.action==='changes.worktree.list').length,2);
+ target.value='';target.dispatchEvent(new w.Event('change'));await tick();
+ d.querySelector('#changes-list button').click(); await tick();
+ assert.equal(d.getElementById('worktree-legend').hidden,true);
+ assert.equal(restore.hidden,false);assert.equal(restore.disabled,false);
+});
 test('late change previews cannot restore into a switched project',async()=>{
  let resolve;const {w,calls,snapshot}=setup({'changes.list':()=>({entries:[{path:'a.txt'}]}),'changes.preview':()=>new Promise(r=>resolve=r)});await tick();
  w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'a'}});w.document.getElementById('show-changes').click();await tick();w.document.querySelector('#changes-list button').click();await tick();
@@ -1752,6 +2021,46 @@ test('terminal sends code and blank Enter to the running session without logging
  w.close();
 });
 
+test('find in terminal output is literal, wraps, follows revisions and leaves private stdin untouched',async()=>{
+ const terminal={id:'job',revision:1,running:true,output:'<b>A.B</b>\naab\na.b',exitCode:null};
+ const {w,calls}=setup({'terminal.state':()=>terminal}); await tick(); const d=w.document;
+ d.getElementById('show-terminal').click(); await tick();
+ const out=d.getElementById('terminal-output'), stdin=d.getElementById('terminal-command'), field=d.getElementById('terminal-find');
+ const key=(el,key,opts={})=>el.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
+ stdin.value='private'; key(stdin,'f',{ctrlKey:true});
+ assert.equal(d.activeElement,field); assert.equal(field.value,'');
+ field.value='a.b';field.dispatchEvent(new w.Event('input'));
+ assert.equal(out.querySelector('mark').textContent,'A.B');
+ assert.equal(out.querySelector('b'),null);
+ assert.equal(d.getElementById('terminal-find-count').textContent,'1 / 2');
+ key(field,'Enter',{shiftKey:true});assert.equal(out.querySelector('mark').textContent,'a.b');
+ key(field,'Enter',{isComposing:true});assert.equal(out.querySelector('mark').textContent,'a.b');
+ w.mobileCodexEvent('terminal.output',{id:'job',revision:2,text:'\nA.b'});
+ w.mobileCodexEvent('terminal.output',{id:'job',revision:1,text:'obsolete'});
+ await new Promise(resolve=>setTimeout(resolve,160));
+ assert.equal(d.getElementById('terminal-find-count').textContent,'2 / 3');
+ assert.equal(out.textContent,terminal.output+'\nA.b');assert.equal(out.querySelector('mark').textContent,'a.b');
+ key(field,'F3');assert.equal(out.querySelector('mark').textContent,'A.b');
+ assert.equal(w.mobileCodexBack(),true);assert.equal(field.value,'');assert.equal(out.querySelector('mark'),null);
+ assert.equal(d.getElementById('terminal-dialog').open,true);assert.equal(stdin.value,'private');
+ assert.equal(calls.some(m=>m.action==='terminal.input'||m.action==='terminal.run'),false);
+ assert.doesNotMatch(JSON.stringify(w.localStorage),/private|a\.b/);
+});
+test('editor find selects literal Unicode in an unsaved draft without overwriting edits',async()=>{
+ const {w,calls}=setup({'files.list':()=>({entries:[{path:'demo.txt',name:'demo.txt'}]}),
+   'files.read':()=>({path:'demo.txt',content:'original',sha256:'hash'})});
+ await tick();const d=w.document;
+ d.getElementById('files-toggle').click();await tick();d.querySelector('.file-row').click();await tick();
+ const editor=d.getElementById('editor'), field=d.getElementById('editor-find');
+ editor.value='😀 [한글]\n[한글] 다시';d.getElementById('editor-find-open').click();
+ field.value='[한글]';field.dispatchEvent(new w.Event('input'));
+ assert.equal(editor.selectionStart,3);d.getElementById('editor-find-next').click();
+ assert.equal(editor.selectionStart,8);assert.equal(editor.value.slice(editor.selectionStart,editor.selectionEnd),'[한글]');
+ editor.value+='!';editor.setSelectionRange(1,1);editor.dispatchEvent(new w.Event('input'));
+ assert.equal(editor.selectionStart,1);assert.equal(editor.selectionEnd,1);
+ d.getElementById('editor-find-close').click();assert.equal(editor.value,'😀 [한글]\n[한글] 다시!');
+ assert.equal(calls.some(m=>m.action==='files.mutate'),false);
+});
 test('terminal exit clears unsent code and stale input is never executed as a command',async()=>{
  let terminal={id:'login-1',revision:1,running:true,output:'Paste code:',exitCode:null};
  const {w,calls}=setup({'terminal.state':()=>terminal,'terminal.input':()=>{

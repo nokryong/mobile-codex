@@ -22,6 +22,18 @@ public class SessionStoreTest {
         assertEquals(record().toString(), new SessionStore(target()).sessions().toString());
         assertEquals("loaded", new SessionStore(target()).status().getString("state"));
     }
+    @Test public void savedBytesStayIndependentOfBothLiveAndReturnedMessageObjects() throws Exception {
+        SessionStore store = new SessionStore(target());
+        JSONArray live = record();
+        store.save(live);
+        live.getJSONObject(0).put("id", "mutated");
+        store.sessions().getJSONObject(0).getJSONArray("messages").getJSONObject(0).put("text", "changed");
+        assertEquals(record().toString(), store.sessions().toString());
+        assertEquals(1, store.status().getInt("candidateSessions"));
+        store.save(array(obj("id", "one"), obj("id", "two")));
+        assertEquals(2, store.status().getInt("candidateSessions"));
+        assertEquals(2, new SessionStore(target()).sessions().length());
+    }
     @Test public void corruptCurrentCannotBeReplacedByAnEmptySaveOrDamageBackup() throws Exception {
         SessionStore store = new SessionStore(target()); store.save(record());
         Path backup = target().toPath().resolveSibling("sessions.json.last-good");
