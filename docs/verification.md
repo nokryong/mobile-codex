@@ -1,6 +1,10 @@
 # Verification — current scope
 
-Mobile Codex [0.6.0](releases/0.6.0.md) targets ARM64 devices on Android 10 or later (versionCode 87). The [Android APK workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) records checks and signing for the exact commit. The [release page](https://github.com/nokryong/mobile-codex/releases/tag/v0.6.0) contains the APK, verification metadata, notices and corresponding tool sources.
+Mobile Codex [0.6.1](releases/0.6.1.md) targets ARM64 devices on Android 10 or later (versionCode 88). The [Android APK workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) records checks and signing for the exact commit. The [release page](https://github.com/nokryong/mobile-codex/releases/tag/v0.6.1) contains the APK, verification metadata, notices and corresponding tool sources.
+
+## 0.6.1 verification coverage
+
+`DocumentStoreStorageRootTest` uses a temporary directory and simulated Android permissions to check project persistence, access revocation, working directory selection, safe removal of empty folders and unlinking. The UI suite covers permission settings, confirmation and cancellation. See [device checks](device-validation.md) for the physical update and shared storage checks.
 
 ## 0.6.0 verification coverage
 
