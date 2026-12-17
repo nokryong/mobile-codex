@@ -1199,6 +1199,22 @@ test('adding a project never rebinds the selected project while reconnect target
  [...d.querySelectorAll('.project-tree')].at(-1).querySelector('.new-thread').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='files.pick').at(-1).args,{projectKey:'b'});
 });
 
+test('connecting shared storage requires permission and confirmation without launching the folder picker',async()=>{
+ let accept=true;
+ const {w,calls,snapshot}=setup({}, {mobile:true,confirm:()=>accept});await tick();const d=w.document;
+ d.getElementById('add-project').click();await tick();
+ const connect=()=>[...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='내장 저장소 루트 연결').click();
+ connect();await tick();assert.equal(calls.filter(c=>c.action==='ui.storageAccess').length,1);
+ w.mobileCodexEvent('state',{...snapshot,allFilesAccess:true});
+ accept=false;connect();await tick();assert.equal(calls.some(c=>c.action==='projects.storageRoot'),false);
+ accept=true;connect();await tick();assert.deepEqual(calls.filter(c=>c.action==='projects.storageRoot').map(c=>c.args),[{}]);
+ assert.equal(d.getElementById('project-link-dialog').open,false);
+ w.mobileCodexEvent('state',{...snapshot,allFilesAccess:false,projects:[{key:'root',name:'Phone',storageRoot:true,available:false}]});
+ d.querySelector('#projects .new-thread').click();await tick();
+ assert.equal(calls.filter(c=>c.action==='ui.storageAccess').length,2);
+ assert.equal(calls.some(c=>c.action==='files.pick'),false);
+});
+
 test('missing folder permission does not hide saved project conversations',async()=>{
  const {w,calls,snapshot}=setup();await tick();
  w.mobileCodexEvent('state',{...snapshot,ready:false,account:{},workspace:{selected:true,key:'lost',name:'Lost',available:false},projects:[{key:'lost',name:'Lost',available:false}],sessions:[{id:'saved',title:'권한 없어도 읽는 기록',workspaceKey:'lost'}]});
@@ -1527,10 +1543,10 @@ test('project menus remain available while global import controls wait for runni
  const {w,calls,snapshot}=setup();await tick();const d=w.document;
  const project={key:'a',projectId:'pa',name:'A',available:false,hasLocalFolder:false,bindings:[{key:'a',name:'A'}]};
  w.mobileCodexEvent('state',{...snapshot,projects:[project],sessions:[{id:'other',title:'Other',workspaceKey:'',busy:false}]});
- d.getElementById('add-project').click();await tick();assert.equal(d.querySelectorAll('#project-link-choices button').length,3);
+ d.getElementById('add-project').click();await tick();assert.equal(d.querySelectorAll('#project-link-choices button').length,4);
  w.mobileCodexEvent('state',{...snapshot,proBusy:true,projects:[project],sessions:[{id:'other',title:'Other',workspaceKey:'',busy:false}]});
  assert.equal(d.getElementById('add-project').disabled,true);assert.ok([...d.querySelectorAll('#project-link-choices button')].every(button=>button.disabled));assert.equal(d.querySelector('.project-more').disabled,false);assert.equal(d.querySelector('.project-new').disabled,true);assert.equal(d.querySelector('#projects .new-thread').disabled,true);
- d.getElementById('add-project').click();await tick();assert.equal(calls.some(c=>/^projects\.(create|import|merge|prefer|rename|remove)$/.test(c.action)||c.action==='files.pick'),false);
+ d.getElementById('add-project').click();await tick();assert.equal(calls.some(c=>/^projects\.(create|storageRoot|import|merge|prefer|rename|remove)$/.test(c.action)||c.action==='files.pick'),false);
  w.mobileCodexEvent('state',{...snapshot,projects:[project],sessions:[{id:'other',title:'Other',workspaceKey:'',busy:true}]});
  assert.equal(d.getElementById('add-project').disabled,true);assert.equal(d.querySelector('.project-more').disabled,false);assert.equal(d.querySelector('#projects .new-thread').disabled,true);
 });

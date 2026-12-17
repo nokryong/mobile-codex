@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import org.json.JSONArray;
@@ -399,7 +398,7 @@ public final class Engine {
             "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1, "delegation", delegationView(),
-            "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
+            "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", documents.hasStorageAccess(),
             "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
     }
     private static String lastReplyId(JSONObject chat) {
@@ -1367,6 +1366,7 @@ public final class Engine {
                     case "projects.import.preview" -> reply.complete(documents.previewProjects(args.getString("content")), null);
                     case "projects.import.apply" -> { ensureEngineIdle(); JSONObject imported = documents.importProjects(args.getString("content"), args.getString("token")); publish(); reply.complete(imported, null); }
                     case "projects.create" -> { ensureEngineIdle(); JSONObject created = documents.createProject(args.getString("name")); clearActive(); publish(); reply.complete(created, null); }
+                    case "projects.storageRoot" -> { ensureEngineIdle(); JSONObject root = documents.selectStorageRoot(); clearActive(); publish(); reply.complete(root, null); }
                     case "projects.worktree.create" -> reply.complete(createProjectWorktree(args),null);
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }

@@ -9,6 +9,7 @@ import dev.mobilecodex.app.core.sync.ProjectIdentities;
 
 /** Durable project identities.  A project key survives a replacement SAF URI. */
 public final class ProjectRegistry {
+    public static final String STORAGE_URI = "mobile-codex://storage/primary";
     public static final class Project {
         public final String key, name, uri;
         Project(String key, String name, String uri) { this.key = key; this.name = name; this.uri = uri; }
@@ -64,6 +65,10 @@ public final class ProjectRegistry {
     public String selectedKey() { return selectedKey; }
     public Project selected() { return projects.get(selectedKey); }
     public Project get(String key) { return projects.get(key == null ? "" : key); }
+    public Project storageProject() {
+        for (Project project : projects.values()) if (STORAGE_URI.equals(project.uri)) return project;
+        return null;
+    }
     public String projectId(String key) { return identities.projectId(key); }
     public String displayName(String key) { return identities.name(key); }
     public JSONObject exportProject(String key) {
@@ -178,6 +183,7 @@ public final class ProjectRegistry {
             }
             out.put(Json.obj("key", primary.key, "projectId", projectId(primary.key), "name", displayName(primary.key),
                 "selected", selected, "available", available.test(primary), "hasLocalFolder", !primary.uri.isBlank(),
+                "storageRoot", STORAGE_URI.equals(primary.uri),
                 "workspaceKeys", keys, "bindings", bindings, "nameConflicts", identities.conflicts(primary.key)));
         }
         return out;

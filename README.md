@@ -41,6 +41,7 @@ The updater checks the package, version, SHA-256 and signing certificate. Old te
 
 1. Choose **Connect your ChatGPT account** and finish device sign-in in the browser. You can reopen saved chats offline.
 2. Start a **general chat** in the app-private Codex folder, or choose **Add project** and select a folder. Expand the project to see its chats. If access expires, reconnect the folder. Unlinking a project moves its chats to general history and leaves the folder intact.
+   - To organize folders across the phone, choose **Add project → Connect internal storage root**. If prompted, allow device file access, then select the option again and confirm. Agents may read or change personal files in shared storage. Android still protects private folders belonging to other apps.
 3. Choose a model, reasoning effort, file access and an approval mode. For shell access to shared device files, review **Settings → Tools → Allow device file access**. Grant only the access your task needs.
 4. Use **+** for attachments and agents, `@` for participants, files and apps, and `$` for skills. **Settings → General → Language** changes interface labels without translating your files or chat history.
 

@@ -1664,6 +1664,7 @@
     if (projectLinkPending || projectWorkBusy()) return;
     projectChoices(t('프로젝트 추가'), '', [
       {label:t('로컬 폴더 연결'), run:async () => { close('project-link-dialog'); await pickFolder(); }},
+      {label:t('내장 저장소 루트 연결'), run:connectStorageRoot},
       {label:t('프로젝트 가져오기'), run:importProjects},
       {label:t('폴더 없이 프로젝트 만들기'), run:async () => {
         close('project-link-dialog');
@@ -1671,6 +1672,22 @@
         if (name?.trim() && !projectWorkBusy()) await call('projects.create', {name:name.trim()});
       }}
     ]);
+  }
+  async function connectStorageRoot() {
+    if (projectWorkBusy()) return;
+    if (!state.allFilesAccess) {
+      if (confirm(t('기기 파일 접근을 허용한 뒤 여기에서 다시 연결해 주세요. 설정을 열까요?'))) await call('ui.storageAccess');
+      return;
+    }
+    if (!confirm(t('내장 저장소 전체를 작업 폴더로 연결할까요? 에이전트가 접근 가능한 개인 파일도 읽거나 변경할 수 있습니다.'))) return;
+    await call('projects.storageRoot');
+    close('project-link-dialog');
+    folder = ''; $('file-query').value = '';
+    if (!$('file-panel').hidden) await listFiles();
+  }
+  function reconnectChoice(project) {
+    if (project.storageRoot) return {label:t('기기 파일 접근 허용'), run:() => call('ui.storageAccess')};
+    return {label:t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), run:() => pickFolder(project.key)};
   }
   async function importProjects() {
     if (projectWorkBusy()) return;
@@ -1759,7 +1776,10 @@
       actions.unshift(action(t('새 대화'), () => newChat(project.key), undefined, () => false));
       if(project.hasLocalFolder!==false)actions.push(action(t('Worktree 만들기'),()=>createWorktree(project),undefined,()=>projectWorkBusy()||state.permissions==='read-only'));
     }
-    if (project.available === false) actions.push(action(t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), () => pickFolder(project.key)));
+    if (project.available === false) {
+      const choice = reconnectChoice(project);
+      actions.push(action(choice.label, choice.run));
+    }
     else if (project.hasLocalFolder !== false) actions.push(action(t('폴더 변경'), async () => {
       if (confirm(t('기존 대화의 작업 폴더도 변경됩니다. 폴더를 바꿀까요?'))) await pickFolder(project.key);
     }));
@@ -1877,7 +1897,10 @@
        row.append(toggle, select, projectNew, menu); section.append(row);
       const children = node('div', null, 'project-sessions');
       if (project.nameConflicts?.length) { const resolve = button(t('이름 충돌 해결'), () => resolveProjectName(project), 'new-thread'); resolve.disabled = workBusy; children.append(resolve); }
-      if (project.available === false) { const bind = button(t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), () => pickFolder(project.key), 'new-thread'); bind.disabled = workBusy; children.append(bind); }
+      if (project.available === false) {
+        const choice = reconnectChoice(project);
+        const bind = button(choice.label, choice.run, 'new-thread'); bind.disabled = workBusy; children.append(bind);
+      }
       if (project.bindings?.length > 1) { const choose = button(t('기본 로컬 폴더'), () => chooseProjectBinding(project), 'new-thread'); choose.disabled = workBusy; children.append(choose); }
       const projectSessions = visible.filter(s => projectKeys(project).includes(s.workspaceKey));
       const activity = projectActivity(projectSessions);
