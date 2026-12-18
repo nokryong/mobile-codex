@@ -108,7 +108,7 @@
     const card = node('section', null, 'character-pack-card'); card.id = 'character-pack-card';
     const head = node('div', null, 'settings-row'), copy = node('span'), folderLabel = node('small', '', 'character-pack-folder'); folderLabel.id = 'character-pack-folder'; copy.append(node('strong', t('캐릭터 팩')), folderLabel); const refresh = button(t('새로고침'), refreshCharacterPacks, 'secondary-button'); refresh.id = 'character-pack-refresh'; refresh.dataset.restoreFocus = 'true'; refresh.setAttribute('aria-label', t('캐릭터 팩 새로고침')); head.append(copy, refresh);
     const actions = node('div', null, 'character-pack-actions'); const choose = button(t('폴더 선택'), chooseCharacterPackFolder, 'secondary-button'); choose.id = 'character-pack-folder-button'; const change = button(t('폴더 변경'), chooseCharacterPackFolder, 'secondary-button'); change.id = 'character-pack-change'; actions.append(choose, change);
-    const status = node('p', '', 'muted'); status.id = 'character-pack-status'; status.setAttribute('role','status'); const list = node('div', null, 'character-pack-list'); list.id = 'character-pack-list'; card.append(head, actions, status, list); toggle.after(card);
+    const status = node('p', '', 'muted'); status.id = 'character-pack-status'; status.setAttribute('role','status'); const list = node('div', null, 'character-pack-list'); list.id = 'character-pack-list'; card.append(head, actions, status, list); toggle.closest('.settings-card').after(card);
   }
   function renderCharacterPacks() {
     ensureCharacterPackUi(); const card = $('character-pack-card'); if (!card) return;
@@ -210,7 +210,7 @@
     document.querySelectorAll('.sidebar-toggle').forEach(b => b.setAttribute('aria-expanded', String(open)));
   }
   function setTheme() {
-    const choice = $('theme').value;
+    const choice = $('theme').querySelector('input:checked').value;
     try { localStorage.setItem('theme', choice); } catch {}
     document.documentElement.dataset.theme = choice === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : choice;
     call('ui.theme', {theme:choice}).catch(() => {});
@@ -227,12 +227,12 @@
     return true;
   }
   function ensureTextSizeSettings() {
-    const themeRow = $('theme').closest('.settings-row');
+    const languageRow = $('language').closest('.settings-row');
     const row = node('div', null, 'settings-row text-size-row'), label = node('label');
     label.htmlFor = 'text-size'; label.append(node('strong', t('글자 크기')), node('small', t('폰과 태블릿의 앱 화면에 적용됩니다.')));
     const select = node('select'); select.id = 'text-size'; select.setAttribute('aria-label', t('글자 크기'));
     for (const value of [75,85,100,115,130,150]) select.append(new Option(value === 100 ? t('기본 · 100%') : value + '%', String(value)));
-    row.append(label, select); themeRow.after(row);
+    row.append(label, select); languageRow.after(row);
     try { applyTextSize(JSON.parse(window.Native?.textSize?.() || '{}').percent); } catch {}
     applyTextSize(textSizePercent);
     select.addEventListener('change', async () => {
@@ -2652,8 +2652,8 @@
       for(const [id,title] of [['codex','Codex'],['claude','Claude Code'],['agy','Gemini / Antigravity'],['local','Local']]){
         const pref=state.providerDefaults?.[id]||{},card=node('section',null,'devtools-card provider-default-card');
         card.dataset.provider=id;card.append(node('strong',title));
-        const name=node('input');name.type='text';name.maxLength=40;name.value=pref.name||({codex:'Codex',claude:'Claude',agy:'Gemini',local:'Local'})[id];
-        const alias=node('input');alias.type='text';alias.maxLength=32;alias.value=pref.alias||'';alias.placeholder='my_agent';
+        const name=node('input',null,'text-input');name.type='text';name.maxLength=40;name.value=pref.name||({codex:'Codex',claude:'Claude',agy:'Gemini',local:'Local'})[id];
+        const alias=node('input',null,'text-input');alias.type='text';alias.maxLength=32;alias.value=pref.alias||'';alias.placeholder='my_agent';
         const catalog=providerCatalog(id),model=makeSelect([{id:'',label:t('자동 선택')},...catalog.map(m=>({id:m.id,label:m.label||m.id}))],pref.model||'');
         const effort=node('select'),fast=node('input');fast.type='checkbox';fast.checked=pref.fastMode===true;
         function levels(value){
@@ -3422,7 +3422,11 @@
   on('marketplace-add', async () => { const source = await input(t('마켓플레이스 추가'), t('Git URL 또는 기기의 로컬 경로')); if (source) { const result = await rpc('marketplace/add', {source}); toast(result.marketplaceName + t(' 추가 완료')); await loadTools(); } });
   on('skill-import', async () => { const r = await call('skills.import'); if (!r.cancelled) { toast(t('스킬 폴더를 가져왔습니다.')); await loadTools(); } });
   $('request-dialog').addEventListener('cancel', e => e.preventDefault());
-  $('theme').value = localStorage.getItem('theme') || 'system'; setTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', setTheme);
+  const savedTheme = localStorage.getItem('theme');
+  const selectedTheme = Array.from($('theme').querySelectorAll('input')).find(input => input.value === savedTheme);
+  if (selectedTheme) selectedTheme.checked = true;
+  setTheme();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', setTheme);
   window.addEventListener('resize', viewportChanged);
   window.visualViewport?.addEventListener('resize', viewportChanged);
   window.addEventListener('pagehide', saveDraft);

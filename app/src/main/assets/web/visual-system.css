@@ -6,39 +6,33 @@
 :root {
   color-scheme: light;
 
-  --bg: #f3f4f7;                 /* default app canvas */
+  --bg: #ffffff;
   --sidebar: #f8f8f7;            /* navigation drawer */
-  --surface: #ffffff;            /* floating cards, dialogs, popovers */
-  --sheet-bg: #f5f6f9;           /* grouped sheet background */
+  --surface: #ffffff;
+  --sheet-bg: #ffffff;
   --composer: #ffffff;
-  --code-bg: #ffffff;
+  --code-bg: #f6f6f5;
 
-  /* Glass & specular rim layers */
-  --glass: rgba(243, 244, 247, .82);
-  --glass-surface: rgba(255, 255, 255, .92);
-  --rim: inset 0 1px 0 rgba(255, 255, 255, .95);
-  --rim-solid: inset 0 1px 0 rgba(255, 255, 255, .2);
-  --blur-sm: blur(14px) saturate(1.3);
-  --blur-md: blur(22px) saturate(1.45);
-  --blur-scrim: blur(6px);
+  --chat-prose: #2e2e2e;
+  --composer-shadow: 0 4px 16px rgb(23 23 23 / 6%);
 
-  /* Translucent fills work on any surface. */
-  --fill-1: rgba(15, 20, 32, .045); /* subtle wells, fields */
-  --fill-2: rgba(15, 20, 32, .078); /* hover */
-  --fill-3: rgba(15, 20, 32, .12);  /* selected, pressed */
+  /* CodePet default, hover and pressed surfaces */
+  --fill-1: #f1f1f0;
+  --fill-2: #e9e9e7;
+  --fill-3: #d8d8d5;
 
   /* Lines */
-  --border: rgba(15, 20, 32, .09);
-  --border-strong: rgba(15, 20, 32, .17);
-  --divider: rgba(15, 20, 32, .07);
+  --border: #e2e2e0;
+  --border-strong: #c6c6c3;
+  --divider: #efefee;
 
   /* Text */
-  --text: #11131a;
-  --text-2: #525866;
-  --text-3: #596273;
+  --text: #171717;
+  --text-2: #6b6b6b;
+  --text-3: #727272;
 
   /* Actions and status */
-  --solid: #14161d;
+  --solid: #171717;
   --on-solid: #ffffff;
   --disabled-bg: #dfe2e8;
   --disabled-fg: #959ba8;
@@ -51,17 +45,16 @@
   --focus: #5a6170;
   --link: #2563eb;
   --selection: rgba(37, 99, 235, .18);
-  --scrim: rgba(12, 16, 26, .34);
+  --scrim: rgb(23 23 23 / 24%);
 
-  /* Elevation: layered ambient + contact shadows with 1px top rim highlights */
-  --shadow-xs: 0 1px 2px rgba(15, 20, 32, .05), 0 1px 3px rgba(15, 20, 32, .04);
-  --shadow-sm: 0 1px 2px rgba(15, 20, 32, .06), 0 4px 12px -2px rgba(15, 20, 32, .08);
-  --shadow-button: 0 1px 2px rgba(15, 20, 32, .18), 0 4px 10px -3px rgba(15, 20, 32, .22), var(--rim-solid);
-  --shadow-composer: 0 0 0 1px rgba(15, 20, 32, .08), 0 4px 12px -2px rgba(15, 20, 32, .06), 0 16px 36px -10px rgba(15, 20, 32, .13), var(--rim);
-  --shadow-composer-focus: 0 0 0 1px rgba(15, 20, 32, .18), 0 6px 16px -2px rgba(15, 20, 32, .09), 0 20px 44px -10px rgba(15, 20, 32, .17), var(--rim);
-  --shadow-pop: 0 0 0 1px rgba(15, 20, 32, .08), 0 6px 16px -2px rgba(15, 20, 32, .08), 0 20px 44px -8px rgba(15, 20, 32, .17), var(--rim);
-  --shadow-dialog: 0 0 0 1px rgba(15, 20, 32, .07), 0 14px 32px -6px rgba(15, 20, 32, .14), 0 36px 80px -12px rgba(15, 20, 32, .24), var(--rim);
-  --shadow-sidebar: 0 0 0 1px rgba(15, 20, 32, .07), 16px 0 48px -8px rgba(15, 20, 32, .2);
+  /* Flat controls, raised menus and dialogs */
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 4%);
+  --shadow-composer: 0 0 0 1px var(--border), var(--composer-shadow);
+  --shadow-composer-focus: 0 0 0 1px var(--text-3), var(--composer-shadow);
+  --shadow-sm: 0 0 0 .5px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-pop: 0 0 0 .5px rgb(0 0 0 / 10%), 0 8px 28px rgb(0 0 0 / 10%);
+  --shadow-dialog: 0 0 0 .5px rgb(0 0 0 / 8%), 0 24px 64px rgb(0 0 0 / 16%);
+  --shadow-sidebar: 12px 0 32px rgb(0 0 0 / 10%);
 
   /* Spacing: 4px grid */
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px;
@@ -72,7 +65,7 @@
   --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-2xl: 28px; --r-full: 999px;
 
   /* Type */
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "NotoSansKR-Regular", "Noto Sans KR", "Malgun Gothic", "Helvetica Neue", Arial, sans-serif;
+  --font: "Pretendard Variable", Pretendard, "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "NotoSansKR-Regular", "Noto Sans KR", "Malgun Gothic", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
   --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-base: 15px; --fs-lg: 16px; --fs-xl: 18px; --fs-2xl: 28px;
 
@@ -94,32 +87,30 @@
 html[data-theme=dark] {
   color-scheme: dark;
 
-  --bg: #131417;
+  --bg: #181818;
   --sidebar: #131313;
-  --surface: #1c1e23;
-  --sheet-bg: #181a1f;
-  --composer: rgba(29, 31, 37, .94);
-  --code-bg: #0f1014;
+  --surface: #212121;
+  --sheet-bg: #181818;
+  --composer: #212121;
+  --code-bg: #1e1e1d;
 
-  --glass: rgba(19, 20, 23, .8);
-  --glass-surface: rgba(28, 30, 35, .9);
-  --rim: inset 0 1px 0 rgba(255, 255, 255, .075);
-  --rim-solid: inset 0 1px 0 rgba(255, 255, 255, .38);
+  --chat-prose: #d8d8d4;
+  --composer-shadow: 0 4px 16px rgb(0 0 0 / 20%);
 
-  --fill-1: rgba(255, 255, 255, .05);
-  --fill-2: rgba(255, 255, 255, .085);
-  --fill-3: rgba(255, 255, 255, .13);
+  --fill-1: #2a2a29;
+  --fill-2: #343432;
+  --fill-3: #454543;
 
-  --border: rgba(255, 255, 255, .095);
-  --border-strong: rgba(255, 255, 255, .17);
-  --divider: rgba(255, 255, 255, .068);
+  --border: #3b3b38;
+  --border-strong: #585855;
+  --divider: #2b2b29;
 
-  --text: #f0f2f5;
-  --text-2: #a0a6b3;
-  --text-3: #969eae;
+  --text: #f1f1ef;
+  --text-2: #9b9b96;
+  --text-3: #a1a19c;
 
-  --solid: #f0f2f5;
-  --on-solid: #111318;
+  --solid: #f1f1ef;
+  --on-solid: #171717;
   --disabled-bg: #2e313a;
   --disabled-fg: #666c7a;
   --danger: #ff7a70;
@@ -131,45 +122,10 @@ html[data-theme=dark] {
   --focus: #969eae;
   --link: #7cb3ff;
   --selection: rgba(124, 179, 255, .26);
-  --scrim: rgba(0, 0, 0, .58);
+  --scrim: rgb(0 0 0 / 56%);
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, .28), var(--rim);
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, .36), var(--rim);
-  --shadow-button: 0 1px 3px rgba(0, 0, 0, .35), var(--rim-solid);
-  --shadow-composer: 0 0 0 1px rgba(255, 255, 255, .085), 0 6px 20px rgba(0, 0, 0, .34), 0 14px 34px -8px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .095);
-  --shadow-composer-focus: 0 0 0 1px rgba(255, 255, 255, .17), 0 8px 24px rgba(0, 0, 0, .4), 0 18px 42px -8px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .14);
-  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, .095), 0 14px 34px -4px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 255, 255, .085);
-  --shadow-dialog: 0 0 0 1px rgba(255, 255, 255, .09), 0 28px 72px -12px rgba(0, 0, 0, .72), inset 0 1px 0 rgba(255, 255, 255, .09);
-  --shadow-sidebar: 0 0 0 1px rgba(255, 255, 255, .07), 16px 0 56px -6px rgba(0, 0, 0, .65);
-}
-
-/* CodePet desktop's neutral preset. Keep sheets and tool panels independent. */
-.topbar, .conversation {
-  --bg: #ffffff;
-  --text: #171717;
-  --chat-prose: #2e2e2e;
-  --text-2: #6b6b6b;
-  --text-3: #727272;
-  --solid: #171717;
-  --bubble: #f1f1f0;
-  --code-bg: #f6f6f5;
-  --composer: #ffffff;
-  --composer-line: #e2e2e0;
-  --composer-shadow: 0 4px 16px rgb(23 23 23 / 6%);
-  font-family: "Pretendard Variable", Pretendard, "Segoe UI Variable Text", var(--font);
-  background-color: var(--bg);
-  color: var(--text);
-}
-html[data-theme=dark] :is(.topbar, .conversation) {
-  --bg: #181818;
-  --text: #f1f1ef;
-  --chat-prose: #d8d8d4;
-  --text-2: #9b9b96;
-  --text-3: #a1a19c;
-  --solid: #f1f1ef;
-  --bubble: #2a2a29;
-  --code-bg: #1e1e1d;
-  --composer: #212121;
-  --composer-line: #3b3b38;
-  --composer-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  --shadow-sm: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 20%);
+  --shadow-pop: 0 0 0 1px var(--border), 0 8px 28px rgb(0 0 0 / 42%);
+  --shadow-dialog: 0 0 0 1px var(--border), 0 24px 64px rgb(0 0 0 / 48%);
+  --shadow-sidebar: 12px 0 32px rgb(0 0 0 / 35%);
 }

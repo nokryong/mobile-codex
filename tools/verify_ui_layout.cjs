@@ -311,6 +311,22 @@ async function checkSidebar(page,width) {
   await page.locator('#settings').click();await page.locator('#settings-dialog').waitFor({state:'visible'});
   const names=['general','personal','ai','account','tools','advanced','updates'];
   assert.deepEqual(await page.locator('[data-settings-tab]').evaluateAll(items=>items.map(el=>el.dataset.settingsTab)),names,'all current settings tabs exist at 320px');
+  await page.locator('[data-settings-tab=general]').click();
+  const initial=await page.locator('#theme input:checked').inputValue();
+  for(const choice of ['light','dark','system',initial]) {
+   const option=page.locator(`#theme input[value="${choice}"]`);
+   await option.check();
+   const box=await option.boundingBox();
+   assert.ok(box.width>=44 && box.height>=44 && box.x>=0 && box.x+box.width<=width,'Theme preview has an accessible touch target');
+   const applied=await page.evaluate(()=>({
+    saved:localStorage.getItem('theme'),active:document.documentElement.dataset.theme,
+    native:window.fixtureCalls.filter(m=>m.action==='ui.theme').at(-1)?.args.theme,
+    system:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'
+   }));
+   assert.equal(applied.saved,choice);
+   assert.equal(applied.native,choice);
+   assert.equal(applied.active,choice==='system'?applied.system:choice);
+  }
   for(const name of names) {
    const tab=page.locator(`[data-settings-tab="${name}"]`);
    await tab.click();

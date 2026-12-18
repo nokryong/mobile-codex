@@ -41,11 +41,11 @@ html[data-theme=dark] #live-start:hover:not(:disabled)::before { background: rgb
 .live-captions { width: min(100%, 620px); max-height: 18dvh; overflow-y: auto; display: grid; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
 #live-caption-user { color: var(--text-2); }
 .live-controls { display: flex; align-items: center; gap: 10px; width: min(100%, 760px); padding-top: 8px; }
-.live-text-form { flex: 1; min-width: 0; display: flex; align-items: center; border-radius: 28px; padding: 4px 8px 4px 16px; background: var(--composer); box-shadow: var(--shadow-composer); transition: box-shadow var(--normal) var(--ease); }
+.live-text-form { flex: 1; min-width: 0; display: flex; align-items: center; border-radius: 18px; padding: 4px 8px 4px 16px; background: var(--composer); box-shadow: var(--shadow-composer); transition: box-shadow var(--normal) var(--ease); }
 .live-text-form:focus-within { box-shadow: var(--shadow-composer-focus); }
 .live-text-form input { min-width: 0; width: 100%; border: 0; outline: none; background: transparent; height: 44px; }
-.live-controls > .icon-button { min-width: 48px; height: 48px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-sm), var(--rim); }
-.live-controls #live-end { background: var(--solid); color: var(--on-solid); box-shadow: var(--shadow-button); }
+.live-controls > .icon-button { min-width: 48px; height: 48px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-sm); }
+.live-controls #live-end { background: var(--solid); color: var(--on-solid); box-shadow: none; }
 .live-controls .muted svg { opacity: .5; }
 .live-settings-panel { width: min(100%, 600px); margin: 32px auto; }
 .live-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 12px 16px; background: var(--fill-1); box-shadow: inset 0 0 0 1px var(--divider); border-radius: 16px; margin-bottom: 12px; }

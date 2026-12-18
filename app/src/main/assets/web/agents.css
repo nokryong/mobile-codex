@@ -58,7 +58,7 @@ html[data-theme=dark] .agent-avatar[data-agent="codex"]::before { filter: bright
 
 /* ---------- Invite sheet ---------- */
 .invite-list { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-4) 0 var(--s-2); }
-.invite-row { padding: var(--s-2) var(--s-3); border-radius: var(--r-lg); background: var(--fill-1); box-shadow: inset 0 0 0 1px var(--border), var(--rim); transition: background-color var(--fast) ease, box-shadow var(--fast) ease; }
+.invite-row { padding: var(--s-2) var(--s-3); border-radius: var(--r-lg); background: var(--fill-1); box-shadow: inset 0 0 0 1px var(--border); transition: background-color var(--fast) ease, box-shadow var(--fast) ease; }
 .invite-row:has(input:checked) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-xs); }
 html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2); }
 .invite-label { display: flex; align-items: center; gap: var(--s-3); min-height: 48px; cursor: pointer; }
@@ -174,8 +174,19 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .git-hunk-actions { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
 .git-hunk-actions button[aria-pressed="true"] { font-weight:600; border-color:currentColor; }
 
-.provider-default-card { display:grid; gap:8px; margin-bottom:10px; }
-.provider-default-card .option-field { min-width:0; }
+.provider-default-card { display:grid; gap:var(--s-3); container-type:inline-size; }
+.provider-default-card .option-field { min-width:0; margin:0; gap:var(--s-1); }
+.provider-default-card .option-field:has(input[type=checkbox]) {
+  flex-direction:row; align-items:center; justify-content:space-between; min-height:var(--touch);
+}
+.provider-default-card .text-input { margin:0; }
+@container (min-width: 420px) {
+  .provider-default-card .option-field {
+    display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.45fr); align-items:center;
+    border-top:1px solid var(--divider); padding-top:var(--s-3); gap:var(--s-3);
+  }
+  .provider-default-card .option-field input[type=checkbox], .provider-default-card button { justify-self:end; }
+}
 .provider-default-card input:not([type=checkbox]),.provider-default-card select { width:100%; min-width:0; }
 .agent-avatar[data-agent=local] { background:var(--fill-2);color:var(--text); }
 
