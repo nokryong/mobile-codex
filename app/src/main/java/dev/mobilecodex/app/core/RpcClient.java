@@ -1,6 +1,7 @@
 package dev.mobilecodex.app.core;
 
 import static dev.mobilecodex.app.core.Texts.t;
+import dev.mobilecodex.app.core.DiagnosticFailure.RpcTransportClosed;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +25,7 @@ public final class RpcClient implements AutoCloseable {
     private final Object transportLock = new Object();
     private volatile boolean closed;
     private final StartupDiagnostics diagnostics;
-    private volatile IOException closeError = new IOException(t("Codex 연결이 종료되었습니다."));
+    private volatile IOException closeError = new RpcTransportClosed(t("Codex 연결이 종료되었습니다."), null);
 
     public RpcClient(InputStream input, OutputStream output, Listener listener) {
         this(input, output, listener, new StartupDiagnostics());
@@ -86,7 +87,7 @@ public final class RpcClient implements AutoCloseable {
         synchronized (transportLock) {
             if (closed) throw closedException();
             try { output.write(value.toString()); output.write('\n'); output.flush(); diagnostics.written(); }
-            catch (IOException e) { failure = new IOException(t("Codex 통신이 끊겼습니다."), e); }
+            catch (IOException e) { failure = new RpcTransportClosed(t("Codex 통신이 끊겼습니다."), e); }
         }
         if (failure != null) { disconnect(failure); throw failure; }
     }
@@ -138,12 +139,17 @@ public final class RpcClient implements AutoCloseable {
         }
     }
     public boolean isClosed() { return closed; }
-    private IOException closedException() { return new IOException(closeError.getMessage(), closeError.getCause()); }
+    private IOException closedException() {
+        IOException error = closeError;
+        return error instanceof RpcTransportClosed
+            ? new RpcTransportClosed(error.getMessage(), error.getCause())
+            : new IOException(error.getMessage(), error.getCause());
+    }
     private static IOException safeDisconnectCause(Throwable error) {
-        if (error instanceof EOFException) return new IOException(t("Codex 실행이 종료되어 연결이 끊겼습니다."));
+        if (error instanceof EOFException) return new RpcTransportClosed(t("Codex 실행이 종료되어 연결이 끊겼습니다."), null);
         String message = error == null ? t("Codex 연결이 종료되었습니다.") : error.getMessage();
         if (message != null && message.contains("8 MiB")) return new IOException(message);
-        return new IOException(t("Codex 통신이 끊겼습니다."));
+        return new RpcTransportClosed(t("Codex 통신이 끊겼습니다."), null);
     }
     private void disconnect(IOException error) {
         if (!closeInternal(error)) return;
@@ -163,6 +169,6 @@ public final class RpcClient implements AutoCloseable {
         return true;
     }
     @Override public void close() {
-        closeInternal(new IOException(t("Codex 연결이 종료되었습니다.")));
+        closeInternal(new RpcTransportClosed(t("Codex 연결이 종료되었습니다."), null));
     }
 }

@@ -17,6 +17,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
+import dev.mobilecodex.app.core.DiagnosticFailure.InputRejected;
 import dev.mobilecodex.app.core.ProjectRegistry;
 import static dev.mobilecodex.app.core.ProjectRegistry.STORAGE_URI;
 import dev.mobilecodex.app.core.WorkspacePath;
@@ -385,10 +386,11 @@ public final class DocumentStore {
             "size", directory ? 0 : value.length(), "modified", value.lastModified());
     }
     private List<File> localChildren(File parent) throws IOException {
+        if (parent.isFile()) throw new InputRejected(t("폴더가 아닙니다."));
         if (!parent.isDirectory()) throw new IOException(t("폴더가 아닙니다."));
         File[] values = parent.listFiles();
         if (values == null) throw new IOException(t("폴더를 열 수 없습니다."));
-        if (values.length > 5000) throw new IOException(t("한 폴더의 항목이 5,000개를 초과합니다. 더 작은 폴더를 선택해 주세요."));
+        if (values.length > 5000) throw new InputRejected(t("한 폴더의 항목이 5,000개를 초과합니다. 더 작은 폴더를 선택해 주세요."));
         ArrayList<File> result = new ArrayList<>(Arrays.asList(values));
         result.sort(Comparator.comparing((File value) -> Files.isSymbolicLink(value.toPath()) || !value.isDirectory())
             .thenComparing(value -> value.getName().toLowerCase(Locale.ROOT)));
@@ -411,13 +413,13 @@ public final class DocumentStore {
         return query(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
     }
     private List<Node> children(Node parent) throws IOException {
-        if (!parent.directory()) throw new IOException(t("폴더가 아닙니다."));
+        if (!parent.directory()) throw new InputRejected(t("폴더가 아닙니다."));
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent.id);
         ArrayList<Node> result = new ArrayList<>();
         try (Cursor c = context.getContentResolver().query(children, COLUMNS, null, null, null)) {
             if (c == null) throw new IOException(t("폴더를 열 수 없습니다."));
             while (c.moveToNext()) {
-                if (result.size() >= 5000) throw new IOException(t("한 폴더의 항목이 5,000개를 초과합니다. 더 작은 폴더를 선택해 주세요."));
+                if (result.size() >= 5000) throw new InputRejected(t("한 폴더의 항목이 5,000개를 초과합니다. 더 작은 폴더를 선택해 주세요."));
                 result.add(new Node(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)),
                     c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getInt(5)));
             }
@@ -536,9 +538,9 @@ public final class DocumentStore {
         try {
             String value = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString();
-            if (value.indexOf('\0') >= 0) throw new IOException(t("텍스트 파일이 아닙니다."));
+            if (value.indexOf('\0') >= 0) throw new InputRejected(t("텍스트 파일이 아닙니다."));
             return value;
-        } catch (CharacterCodingException e) { throw new IOException(t("UTF-8 텍스트 파일만 편집할 수 있습니다.")); }
+        } catch (CharacterCodingException e) { throw new InputRejected(t("UTF-8 텍스트 파일만 편집할 수 있습니다.")); }
     }
     /** Resolve a clicked link within the existing project grant, never via an external intent. */
     synchronized JSONObject localLink(String value) throws Exception {

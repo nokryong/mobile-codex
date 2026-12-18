@@ -51,8 +51,11 @@ public class EngineDiagnosticTest {
         var field = Engine.class.getDeclaredField(name); field.setAccessible(true); field.set(engine, value);
     }
     private JSONObject handle(String action) throws Exception {
+        return handle(action, obj());
+    }
+    private JSONObject handle(String action, JSONObject args) throws Exception {
         var result = new CompletableFuture<JSONObject>();
-        engine.handle(action, obj(), (value, error) -> { if (error == null) result.complete(value); else result.completeExceptionally(error); });
+        engine.handle(action, args, (value, error) -> { if (error == null) result.complete(value); else result.completeExceptionally(error); });
         return result.get(5, TimeUnit.SECONDS);
     }
     private void notification(String name, JSONObject value) throws Exception {
@@ -101,6 +104,20 @@ public class EngineDiagnosticTest {
         notification("account/login/completed", obj("success", false));
         assertEquals("login", diagnostics.get(2).getString("operation"));
         assertFalse(diagnostics.get(2).has("stdoutBytes"));
+    }
+    @Test public void staleWorkspaceAndOversizedInstructionsDoNotReplaceAnActionableReport() throws Exception {
+        assertThrows(ExecutionException.class, () -> handle("runtime.start"));
+        assertEquals(1, diagnostics.size());
+        JSONObject original = diagnostics.get(0);
+        assertEquals("start", original.getString("operation"));
+        var stale = assertThrows(ExecutionException.class, () -> handle("files.list", obj("workspaceKey", "outdated")));
+        assertTrue(stale.getCause() instanceof DiagnosticFailure.InputRejected);
+        var oversized = assertThrows(ExecutionException.class, () -> handle("instructions.save", obj("content", "a".repeat(65537))));
+        assertTrue(oversized.getCause() instanceof DiagnosticFailure.InputRejected);
+        assertEquals(1, diagnostics.size());
+        assertSame(original, diagnostics.get(0));
+        assertThrows(ExecutionException.class, () -> handle("unknown.operation"));
+        assertEquals("io_failure", diagnostics.get(1).getString("errorCode"));
     }
     @Test public void oldProcessDisconnectCannotReportOrBorrowReplacementMeasurements() throws Exception {
         Child old = new Child(), replacement = new Child();

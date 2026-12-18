@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
+import dev.mobilecodex.app.core.DiagnosticFailure.InputRejected;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +24,7 @@ final class PersonalInstructions {
     }
     JSONObject save(String content) throws Exception {
         if (content == null) throw new IOException(t("지침 내용을 읽을 수 없습니다."));
-        if (content.getBytes(StandardCharsets.UTF_8).length > 64 * 1024) throw new IOException(t("개인 지침은 64 KiB까지 저장할 수 있습니다."));
+        if (content.getBytes(StandardCharsets.UTF_8).length > 64 * 1024) throw new InputRejected(t("개인 지침은 64 KiB까지 저장할 수 있습니다."));
         JSONObject before = read(); File target = new File(before.getString("activePath"));
         writeAtomically(target, content);
         JSONObject after = read();

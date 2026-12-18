@@ -1442,7 +1442,8 @@ public final class Engine {
                     default -> throw new IOException(t("지원하지 않는 요청입니다: ") + action);
                 }
             } catch (Throwable e) {
-                publishDiagnostic(DiagnosticFailure.snapshot(e, diagnosticOperation), action);
+                JSONObject diagnostic = DiagnosticFailure.actionSnapshot(e, diagnosticOperation);
+                if (diagnostic != null) publishDiagnostic(diagnostic, action);
                 reply.complete(null, unwrap(e));
             } finally {
                 diagnosticOperation = previousOperation;
@@ -2176,7 +2177,7 @@ public final class Engine {
         return message;
     }
     private void requireScope(JSONObject args) throws IOException {
-        if (!args.has("workspaceKey") || !args.optString("workspaceKey").equals(documents.key())) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        if (!args.has("workspaceKey") || !args.optString("workspaceKey").equals(documents.key())) throw new DiagnosticFailure.InputRejected(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
     }
     private void continueTextSearch(WorkspaceTextSearch search, JSONObject args, Reply reply) {
         if (textSearch != search) { reply.complete(obj("cancelled", true), null); return; }
@@ -2201,7 +2202,7 @@ public final class Engine {
         if (args.has("workspaceKey")) requireScope(args);
     }
     private void requireChatScope(JSONObject args) throws IOException {
-        if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+        if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new DiagnosticFailure.InputRejected(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
         if (args.has("workspaceKey")) requireScope(args);
     }
     // Durable, text-only FIFO. Attachments and capabilities must be sent using

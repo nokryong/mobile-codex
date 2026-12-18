@@ -53,7 +53,24 @@ public class RpcClientTest {
         CompletableFuture<JSONObject> request = rpc.request("plugin/list", obj()); rpc.start();
         assertTrue(done.await(2, TimeUnit.SECONDS));
         assertTrue(closed.get().getMessage().contains("실행이 종료"));
-        assertThrows(ExecutionException.class, request::get);
+        ExecutionException failure = assertThrows(ExecutionException.class, request::get);
+        JSONObject diagnostic = DiagnosticFailure.snapshot(failure, new Object());
+        assertEquals("transport_closed", diagnostic.getString("errorCode"));
+        assertEquals("unknown", diagnostic.getString("stage"));
+        assertFalse(diagnostic.has("processAlive"));
+    }
+    @Test public void failedFlushIsAClosedTransportWithoutLeakingTheStreamError() throws Exception {
+        OutputStream output = new OutputStream() {
+            @Override public void write(int value) throws IOException { throw new IOException("private /stream"); }
+        };
+        try (RpcClient rpc = new RpcClient(InputStream.nullInputStream(), output, listener(new AtomicReference<>()))) {
+            var request = rpc.request("plugin/list", obj());
+            ExecutionException failure = assertThrows(ExecutionException.class, request::get);
+            JSONObject diagnostic = DiagnosticFailure.snapshot(failure, new Object());
+            assertEquals("transport_closed", diagnostic.getString("errorCode"));
+            assertFalse(diagnostic.toString().contains("private"));
+            assertTrue(rpc.isClosed());
+        }
     }
     @Test public void malformedLineDoesNotDiscardTheNextFramedReply() throws Exception {
         CountDownLatch got = new CountDownLatch(1);
