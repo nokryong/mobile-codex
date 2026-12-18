@@ -129,13 +129,11 @@ button.work-row:hover, button.work-row:active { background:var(--fill-1); }
 .message-actions { flex-wrap:wrap; align-items:center; opacity:1; }
 .message-actions .library-action {
   display:inline-flex; align-items:center; justify-content:center; flex:none;
-  width:40px; height:40px; padding:0; border-radius:var(--r-md); color:var(--text-2);
+  width:var(--touch); height:var(--touch); padding:0; border-radius:var(--r-md); color:var(--text-2);
 }
 .library-action svg { width:17px; height:17px; }
 .library-action[aria-pressed="true"] svg { fill:currentColor; }
-.message.user .message-actions { justify-content:flex-end; gap:0; margin:2px -8px -6px; }
-.message.user .library-action { color:var(--bubble-text); opacity:.85; }
-.message.user .library-action:hover { background:rgba(255,255,255,.15); }
+.message.user .message-actions { justify-content:flex-end; margin:0 -8px 0 0; }
 .message.user .library-action:disabled { opacity:.42; }
 @media (max-width:760px) {
   #search-chats .keyhint { display:none; }

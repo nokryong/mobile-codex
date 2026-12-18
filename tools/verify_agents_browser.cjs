@@ -124,6 +124,14 @@ async function main(){
     assert.equal(await page.locator('.message.agent-message .agent-speaker',{hasText:'Claude'}).count(),1);
     const speakers=await page.locator('.message .agent-speaker').allTextContents();
     assert.ok(speakers.findIndex(s=>s.includes('Claude'))<speakers.findLastIndex(s=>s.includes('Codex')));
+    const layout=await page.locator('.message.agent-message .agent-speaker',{hasText:'Claude'}).evaluate(label=>{
+      const box=selector=>label.querySelector(selector).getBoundingClientRect();
+      const prose=label.parentElement.querySelector('.prose-line').getBoundingClientRect();
+      return {avatar:box('.agent-avatar').width, reply:box('.agent-reply').height,
+        indent:prose.left-box('strong').left, gap:prose.top-box('strong').bottom};
+    });
+    assert.equal(layout.avatar,30);
+    assert.ok(layout.reply>=44 && Math.abs(layout.indent)<1 && layout.gap>=0,JSON.stringify(layout));
     assert.equal(await overflow(),false);
     await page.screenshot({path:path.join(out,`chat-${width}.png`)});
 

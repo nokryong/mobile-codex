@@ -70,12 +70,23 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 #invite-status:empty { display: none; }
 
 /* ---------- Chat speaker labels ---------- */
-.agent-speaker { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: var(--fs-sm); }
-.agent-speaker strong { font-weight: 600; }
-.agent-reply { display:inline-flex; align-items:center; gap:var(--s-2); min-height:44px; max-width:100%; padding:0 var(--s-1); margin:-6px -4px; border-radius:var(--r-sm); overflow-wrap:anywhere; }
+/* Align the author and prose in one column beside the portrait. */
+.message.assistant:has(> .agent-speaker) { --speaker-offset: 42px; padding-inline-start: var(--speaker-offset); }
+.agent-speaker {
+  display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2);
+  margin:0 0 6px; color:var(--text); font-size:var(--fs-sm); line-height:1.5;
+}
+.agent-speaker strong { font-weight:650; min-width:0; }
+.agent-reply {
+  display:inline-flex; align-items:center; gap:var(--s-2); min-height:var(--touch);
+  max-width:calc(100% + var(--speaker-offset)); padding:0; margin:-10px 0 -8px calc(-1 * var(--speaker-offset));
+  border-radius:var(--r-sm); overflow-wrap:anywhere;
+}
 .agent-reply:hover, .agent-reply:active { background:var(--fill-1); }
-.agent-reply > span:last-child { color:var(--text-2); font-size:var(--fs-xs); }
-.agent-speaker .agent-avatar { width: 22px; height: 22px; font-size: 11px; }
+.agent-reply > span:last-child { color:var(--text-2); font-size:var(--fs-xs); min-width:0; }
+.agent-speaker .agent-avatar { width:30px; height:30px; margin-right:4px; font-size:13px; box-shadow:none; }
+.agent-speaker > .agent-avatar { margin:-2px 4px -2px calc(-1 * var(--speaker-offset)); }
+.agent-reply .agent-avatar { transform:translateY(2px); }
 .agent-pending { color: var(--text-3); font-size: var(--fs-sm); }
 
 /* ---------- CLI setup dialog ---------- */
@@ -104,8 +115,7 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .agent-row .agent-avatar.agent-avatar-image.chat-character { width: 30px; height: 30px; }
 
 /* Group message metadata from CodePet's invocation tracking. */
-.agent-speaker { flex-wrap: wrap; }
-.agent-call-source, .agent-work-time { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
+.agent-call-source, .agent-work-time { font-size: var(--fs-xs); color: var(--text-3); font-weight: 400; }
 
 /* CodePet face crops. Profile portraits are separate from optional stickers. */
 .agent-avatar.agent-avatar-art { position:relative; overflow:hidden; background:var(--surface); }
@@ -115,6 +125,8 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .agent-avatar-art[data-character="claude"] > img { width:200%;height:200%;left:-52%;top:-60%; }
 .agent-avatar-art[data-character="gemini"] > img { width:188.679%;height:188.679%;left:-41.509%;top:-49.057%; }
 .agent-avatar-art.agent-avatar-custom > img { width:100%;height:100%;left:0;top:0; }
+/* The wider message portrait shows the whole face. Keep compact chips and custom crops intact. */
+.agent-speaker .agent-avatar-art:not(.agent-avatar-custom) > img { transform: scale(.73); }
 
 /* Durable queued messages and local invocation telemetry. */
 .chat-queue { padding:8px 6px; border-bottom:1px solid var(--border); }

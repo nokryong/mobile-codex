@@ -24,10 +24,14 @@
   .sidebar-top { padding-left: var(--s-4); }
   .session, .project-button, .nav-button { font-size: var(--fs-base); }
 
-  .topbar { padding: 0 var(--s-2); }
+  .topbar { padding: 0 var(--s-2); min-height: calc(36px * var(--text-size-factor) + 6px); }
   .topbar-left > .sidebar-toggle { display: inline-flex; margin-left: 0; }
-  .topbar-divider, #header-title { display: none; }
-  #header-project { flex: 1; max-width: none; font-size: var(--fs-base); }
+  .topbar-context { display: grid; gap: 0; line-height: 1.25; }
+  .topbar-divider { display: none; }
+  #header-title { max-width: none; font-size: var(--fs-base); }
+  .topbar-folder { font-size: var(--fs-xs); }
+  .topbar-folder svg { width: 13px; height: 13px; }
+  #header-project { max-width: none; }
   .topbar .outline-button span { font-size: var(--fs-sm); }
 
   .chat-scroll { padding-top: var(--s-2); scrollbar-gutter: auto; }
@@ -36,8 +40,7 @@
   .welcome > p { font-size: var(--fs-md); }
   .suggestions { margin-top: var(--s-5); }
   .suggestions button { padding: 0 var(--s-3); font-size: var(--fs-sm); }
-  .message { margin-bottom: var(--s-5); }
-  .message.user { max-width: 88%; margin-bottom: var(--s-5); }
+  .message.user { max-width: 88%; }
   .message.user.has-date { max-width: min(88%, calc(100% - 72px * var(--text-size-factor))); }
   .message pre, .code-card pre { font-size: 12px; }
 

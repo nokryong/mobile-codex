@@ -92,11 +92,28 @@ test('activity merges step outcomes, ignores foreign and private events, and ret
  assert.equal(query.value,'');assert.doesNotMatch(list.textContent,/src|Claude/);
  assert.equal(calls.some(m=>m.action==='chat.send'),false);
 });
+test('standalone Codex has a non-interactive character label and keeps Pro attribution separate',async()=>{
+ const {w,snapshot}=setup({}, {agents:true}); await tick(); const d=w.document;
+ const room={...snapshot,agents:[],codexName:'Guide',messages:[
+  {id:'a',role:'assistant',text:'One answer',workMs:12000},
+  {id:'pro',role:'assistant',text:'Another answer',kind:'proConsultation',status:'completed'}
+ ]};
+ w.mobileCodexEvent('state',room);
+ const answer=d.querySelector('[data-id="a"]');
+ assert.equal(answer.querySelector('.agent-speaker strong').textContent,'Guide');
+ assert.equal(answer.querySelector('.agent-avatar').dataset.agent,'codex');
+ assert.equal(answer.querySelector('.agent-reply'),null);
+ assert.equal(answer.querySelectorAll('.agent-work-time').length,1);
+ assert.equal(d.querySelector('[data-id="pro"] .agent-speaker'),null);
+ w.mobileCodexEvent('state',{...room,codexName:'Scout'});
+ assert.equal(answer.querySelector('.agent-speaker strong').textContent,'Scout');
+});
 test('replying from a speaker label uses a current participant and keeps the existing draft',async()=>{
  const {w,snapshot,calls}=setup({}, {agents:true}); await tick(); const d=w.document;
  const room={...snapshot,agents:[{id:'claude',name:'Review',enabled:true}],messages:[{id:'assistant',agent:'claude',agentName:'Review',role:'assistant',text:'Reply'}]};
  w.mobileCodexEvent('state',room);
  const field=d.getElementById('prompt'); field.value='my unsent question'; field.setSelectionRange(0,4);
+ assert.match(d.querySelector('.agent-reply').textContent,/@claude/);
  d.querySelector('.agent-reply').click(); await tick();
  assert.equal(field.value,'@claude my unsent question');
  d.querySelector('.agent-reply').click();await tick();assert.equal(field.value,'@claude my unsent question');
@@ -365,6 +382,9 @@ test('user bubbles show small dates only when a real timestamp exists',async()=>
   {id:'zero',role:'user',text:'unknown',createdAt:0}
  ]});
  const dates=w.document.querySelectorAll('#messages time');assert.equal(dates.length,1);
+ const bubble=dates[0].closest('.user-bubble');
+ assert.equal(bubble.querySelector('.user-message-text').textContent,'hello');
+ assert.equal(bubble.querySelector('.message-actions'),null);
  assert.equal(dates[0].dateTime,new Date(now).toISOString());assert.match(dates[0].textContent,/09\.29 \d{2}:\d{2}/);
  assert.equal(dates[0].closest('article').dataset.id,'dated');assert.ok(dates[0].title);
 });

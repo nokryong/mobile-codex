@@ -1342,13 +1342,14 @@
     avatar.append(image); return avatar;
   }
   function agentSpeaker(m) {
-    const name = m.agentName || m.agent || 'Codex', label = node('div', null, 'agent-speaker');
-    const avatar = agentAvatar(m.agent || 'codex', name);
     const member = m.agent || 'codex';
+    const name = m.agentName || (member === 'codex' ? state.codexName || 'Codex' : member);
+    const label = node('div', null, 'agent-speaker');
+    const avatar = agentAvatar(member, name);
     if (agentUi?.mentionChoices('').some(p => p.id === member)) {
       const reply = button('', () => addParticipant(member), 'agent-reply');
       reply.setAttribute('aria-label', t('{name}에게 답장', {name}));
-      reply.append(avatar, node('strong', name), node('span', '@'));
+      reply.append(avatar, node('strong', name), node('span', '@' + member));
       label.append(reply);
     } else label.append(avatar, node('strong', name));
     const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('사용자'),codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'})[id]).filter(Boolean) : [];
@@ -1378,7 +1379,7 @@
       el.classList.toggle('quota-handoff-message',m.kind==='quotaDelegation');
       const agentPack = agentCharacter(m.agent || 'codex');
       const streaming = m.status === 'streaming' || (!reading?.afterId && state.busy && m.id === messages[messages.length - 1]?.id);
-      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope(),state.widgetsEnabled]);
+      const signature = JSON.stringify([m.agent, m.agentName, m.callers, m.workMs, m.workClock, state.codexName, agentPack?.id, agentPack?.character, agentPack?.icons, grouped, m.text, m.kind, m.prompt, m.createdAt, m.status, m.source, m.backend, m.displayModel, m.error, m.images, m.attachments, m.imageStatus, m.imageError, L.language(), chatIconsEnabled, streaming, characterVisualKey(), fileWorkspaceScope(),state.widgetsEnabled]);
       if (el.dataset.signature !== signature || el.dataset.membership !== (membership || '')) {
         el.dataset.membership = membership || '';
         el.dataset.signature = signature;
@@ -1387,11 +1388,13 @@
         }else if (m.role === 'user') {
           const text = m.text || '';
           const body = node('div', text, 'user-message-text');
-          el.replaceChildren(body);
-          const date = messageDate(m.createdAt); el.classList.toggle('has-date', !!date); if (date) el.append(date);
-          if (m.attachments?.length) el.append(sentAttachments(m.attachments));
-          if (m.source === 'ChatGPT Pro' || m.backend === 'chatgpt-web') el.prepend(node('span', m.displayModel || LEGACY_PRO_LABEL, 'message-source-badge'));
-          if (['not_sent','uncertain','failed'].includes(m.status)) el.append(node('p', m.status === 'uncertain' ? t('전송 상태를 확인해야 합니다. 같은 메시지를 다시 보내기 전에 ChatGPT 웹 대화를 확인하세요.') : (m.error || t('보내지 못했습니다.')), 'message-transport-status'));
+          const bubble = node('div', null, 'user-bubble');
+          bubble.append(body);
+          el.replaceChildren(bubble);
+          const date = messageDate(m.createdAt); el.classList.toggle('has-date', !!date); if (date) bubble.append(date);
+          if (m.attachments?.length) bubble.append(sentAttachments(m.attachments));
+          if (m.source === 'ChatGPT Pro' || m.backend === 'chatgpt-web') bubble.prepend(node('span', m.displayModel || LEGACY_PRO_LABEL, 'message-source-badge'));
+          if (['not_sent','uncertain','failed'].includes(m.status)) bubble.append(node('p', m.status === 'uncertain' ? t('전송 상태를 확인해야 합니다. 같은 메시지를 다시 보내기 전에 ChatGPT 웹 대화를 확인하세요.') : (m.error || t('보내지 못했습니다.')), 'message-transport-status'));
         }
         else {
           const previousIcons = [...el.querySelectorAll('.chat-character[data-message-icon-key]')];
@@ -1403,7 +1406,8 @@
             if (status) { const label = node('p', status, 'message-transport-status'); label.setAttribute('role', 'status'); el.append(label); }
             if (m.prompt?.trim()) { const detail = node('details', null, 'pro-consultation-prompt'); detail.append(node('summary', t('Pro에게 보낸 질문')), node('pre', m.prompt, 'console')); el.append(detail); }
           } else if (m.source === 'ChatGPT Pro' || m.backend === 'chatgpt-web') el.prepend(node('span', 'ChatGPT Pro', 'message-source-badge'));
-          if (grouped) el.prepend(agentSpeaker(m));
+          const standaloneCodex = agentUi && m.role === 'assistant' && m.kind !== 'proConsultation' && m.source !== 'ChatGPT Pro' && m.backend !== 'chatgpt-web';
+          if (grouped || standaloneCodex) el.prepend(agentSpeaker(m));
           else if (Number.isFinite(m.workMs)) el.append(node('small',t(m.workClock==='elapsed'?'경과 시간 {time}':'작업 시간 {time}',{time:formatWorkClock(m.workMs)}),'agent-work-time'));
           if (m.agent && m.status === 'streaming' && !m.text) el.append(node('p', t('응답 중…'), 'agent-pending'));
           if (m.agent && ['error','interrupted'].includes(m.status)) el.append(node('p', m.status === 'interrupted' ? t('중단된 응답입니다.') + (m.error ? ' ' + m.error : '') : (m.error || t('답하지 못했습니다.')), 'message-transport-status'));

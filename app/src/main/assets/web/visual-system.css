@@ -6,16 +6,11 @@
 :root {
   color-scheme: light;
 
-  /* Surfaces: soft mist canvas with crisp white floating cards and deep ink user bubbles. */
-  --bg: #f3f4f7;                 /* conversation canvas */
-  --sidebar: #eaedf2;            /* navigation drawer */
+  --bg: #f3f4f7;                 /* default app canvas */
+  --sidebar: #f8f8f7;            /* navigation drawer */
   --surface: #ffffff;            /* floating cards, dialogs, popovers */
   --sheet-bg: #f5f6f9;           /* grouped sheet background */
   --composer: #ffffff;
-  --bubble: #16181f;             /* deep ink user message */
-  --bubble-gradient: linear-gradient(180deg, #1f222c 0%, #13151b 100%);
-  --bubble-text: #f7f8fa;
-  --bubble-shadow: 0 2px 6px rgba(15, 18, 26, .14), 0 10px 24px -8px rgba(15, 18, 26, .22), inset 0 1px 0 rgba(255, 255, 255, .14);
   --code-bg: #ffffff;
 
   /* Glass & specular rim layers */
@@ -71,7 +66,7 @@
   /* Spacing: 4px grid */
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px;
   --gutter: var(--s-6);
-  --content-width: 768px;
+  --content-width: 760px;
 
   /* Radius */
   --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-2xl: 28px; --r-full: 999px;
@@ -99,16 +94,11 @@
 html[data-theme=dark] {
   color-scheme: dark;
 
-  /* Surfaces: refined obsidian layers with crisp 1px top specular rims. */
   --bg: #131417;
-  --sidebar: #0d0e11;
+  --sidebar: #131313;
   --surface: #1c1e23;
   --sheet-bg: #181a1f;
   --composer: rgba(29, 31, 37, .94);
-  --bubble: #23262e;
-  --bubble-gradient: linear-gradient(180deg, #272b34 0%, #20232b 100%);
-  --bubble-text: #f0f2f5;
-  --bubble-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .09), 0 4px 14px -4px rgba(0, 0, 0, .35);
   --code-bg: #0f1014;
 
   --glass: rgba(19, 20, 23, .8);
@@ -151,4 +141,35 @@ html[data-theme=dark] {
   --shadow-pop: 0 0 0 1px rgba(255, 255, 255, .095), 0 14px 34px -4px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 255, 255, .085);
   --shadow-dialog: 0 0 0 1px rgba(255, 255, 255, .09), 0 28px 72px -12px rgba(0, 0, 0, .72), inset 0 1px 0 rgba(255, 255, 255, .09);
   --shadow-sidebar: 0 0 0 1px rgba(255, 255, 255, .07), 16px 0 56px -6px rgba(0, 0, 0, .65);
+}
+
+/* CodePet desktop's neutral preset. Keep sheets and tool panels independent. */
+.topbar, .conversation {
+  --bg: #ffffff;
+  --text: #171717;
+  --chat-prose: #2e2e2e;
+  --text-2: #6b6b6b;
+  --text-3: #727272;
+  --solid: #171717;
+  --bubble: #f1f1f0;
+  --code-bg: #f6f6f5;
+  --composer: #ffffff;
+  --composer-line: #e2e2e0;
+  --composer-shadow: 0 4px 16px rgb(23 23 23 / 6%);
+  font-family: "Pretendard Variable", Pretendard, "Segoe UI Variable Text", var(--font);
+  background-color: var(--bg);
+  color: var(--text);
+}
+html[data-theme=dark] :is(.topbar, .conversation) {
+  --bg: #181818;
+  --text: #f1f1ef;
+  --chat-prose: #d8d8d4;
+  --text-2: #9b9b96;
+  --text-3: #a1a19c;
+  --solid: #f1f1ef;
+  --bubble: #2a2a29;
+  --code-bg: #1e1e1d;
+  --composer: #212121;
+  --composer-line: #3b3b38;
+  --composer-shadow: 0 4px 16px rgb(0 0 0 / 20%);
 }
