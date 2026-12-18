@@ -1,10 +1,10 @@
 # Verification — current scope
 
-Mobile Codex [0.6.2](releases/0.6.2.md) targets ARM64 devices on Android 10 or later (versionCode 89). The [Android APK workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) records checks and signing for the exact commit. The [release page](https://github.com/nokryong/mobile-codex/releases/tag/v0.6.2) contains the APK, verification metadata, notices and corresponding tool sources.
+Mobile Codex [0.6.3](releases/0.6.3.md) targets ARM64 devices on Android 10 or later (versionCode 90). The [Android APK workflow](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) records checks and signing for the exact commit. The [release page](https://github.com/nokryong/mobile-codex/releases/tag/v0.6.3) contains the APK, verification metadata, notices and corresponding tool sources.
 
-## 0.6.2 verification coverage
+## 0.6.3 verification coverage
 
-The packaged web UI passed 42 fixture screens in 16 combinations of viewport, theme and text size. The browser tests cover theme selection and the Android bridge request, speaker alignment and touch targets. The desktop browser uses a mock bridge. See [device checks](device-validation.md) for upgrade, system theme and foldable keyboard behavior.
+The responsive browser suites exercise fixture screens across viewport, theme and text-size combinations. Regression tests cover preservation of diagnostics after expected validation errors and distinct reporting of transport closure. The browser tests cover theme selection and the Android bridge request, speaker alignment and touch targets. The desktop browser uses a mock bridge. See [device checks](device-validation.md) for upgrade, system theme and foldable keyboard behavior.
 
 ## 0.6.1 verification coverage
 
