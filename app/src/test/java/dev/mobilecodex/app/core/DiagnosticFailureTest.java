@@ -8,6 +8,15 @@ import static dev.mobilecodex.app.core.Json.*;
 import static org.junit.Assert.*;
 
 public class DiagnosticFailureTest {
+    @Test public void expectedInputDoesNotCreateAnActionReport() throws Exception {
+        Object operation = new Object();
+        IOException rejection = new DiagnosticFailure.InputRejected("private input");
+        assertNull(DiagnosticFailure.actionSnapshot(rejection, operation));
+        assertNull(DiagnosticFailure.actionSnapshot(new CompletionException(rejection), operation));
+        assertEquals("io_failure", DiagnosticFailure.actionSnapshot(new IOException("private input"), operation).getString("errorCode"));
+        var measured = new DiagnosticFailure("private input", rejection, operation, obj("errorCode", "start_failure", "stage", "before_spawn"));
+        assertEquals("start_failure", DiagnosticFailure.actionSnapshot(measured, operation).getString("errorCode"));
+    }
     @Test public void classifiesErrorsWithoutSerializingTheirMessagesOrRemoteData() throws Exception {
         Object operation = new Object();
         assertEquals("request_timeout", DiagnosticFailure.snapshot(new CompletionException(new java.util.concurrent.TimeoutException("secret")), operation).getString("errorCode"));

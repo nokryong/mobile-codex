@@ -15,6 +15,16 @@ public final class DiagnosticFailure extends IOException {
         this.snapshot = parse(snapshot.toString());
     }
 
+    /** Discard explicit input refusals, not a measured failure that happened to wrap one. */
+    public static JSONObject actionSnapshot(Throwable failure, Object operation) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
+            if (cause instanceof DiagnosticFailure) break;
+            if (cause instanceof InputRejected) return null;
+        }
+        return snapshot(failure, operation);
+    }
+
     public static JSONObject snapshot(Throwable failure, Object operation) {
         Throwable cause = failure;
         for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
@@ -26,6 +36,7 @@ public final class DiagnosticFailure extends IOException {
         cause = failure;
         for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
             if (cause instanceof RpcFailure remote) return generic(remote.category);
+            if (cause instanceof RpcTransportClosed) return generic("transport_closed");
             if (cause instanceof StorageFailure) return generic("storage_failure");
             if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException) return generic("request_timeout");
             if (cause instanceof SecurityException) return generic("permission_denied");
@@ -61,6 +72,13 @@ public final class DiagnosticFailure extends IOException {
         }
         // FileNotFoundException, plain IOException and login/completed text can each have multiple causes.
         return "unknown";
+    }
+    /** The existing error is shown to the user; no failure report is recorded. */
+    public static final class InputRejected extends IOException {
+        public InputRejected(String message) { super(message); }
+    }
+    static final class RpcTransportClosed extends IOException {
+        RpcTransportClosed(String message, Throwable cause) { super(message, cause); }
     }
     public static final class EngineBusy extends IOException {
         public EngineBusy(String message) { super(message); }
