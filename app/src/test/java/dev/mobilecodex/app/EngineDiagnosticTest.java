@@ -126,7 +126,7 @@ public class EngineDiagnosticTest {
         assertTrue(attachment.mkdirs());
         try {
             // Previously imported attachment: metadata survives but the stored original is gone.
-            Files.writeString(new File(attachment, "metadata.json").toPath(), obj("filename", "missing.txt").toString());
+            Utf8Files.write(new File(attachment, "metadata.json").toPath(), obj("filename", "missing.txt").toString());
             var ioFailure = assertThrows(ExecutionException.class,
                 () -> handle("chat.send", obj("attachments", array(id))));
             assertTrue(ioFailure.getCause() instanceof FileNotFoundException);
