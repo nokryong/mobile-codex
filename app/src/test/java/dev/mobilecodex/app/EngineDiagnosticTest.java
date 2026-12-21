@@ -119,6 +119,35 @@ public class EngineDiagnosticTest {
         assertThrows(ExecutionException.class, () -> handle("unknown.operation"));
         assertEquals("io_failure", diagnostics.get(1).getString("errorCode"));
     }
+    @Test public void refusedChatInputDoesNotOverwriteARealChatIoFailure() throws Exception {
+        var files = RuntimeEnvironment.getApplication().getFilesDir();
+        String id = java.util.UUID.randomUUID().toString();
+        File attachment = new File(new File(files, "attachments"), id);
+        assertTrue(attachment.mkdirs());
+        try {
+            // Previously imported attachment: metadata survives but the stored original is gone.
+            Files.writeString(new File(attachment, "metadata.json").toPath(), obj("filename", "missing.txt").toString());
+            var ioFailure = assertThrows(ExecutionException.class,
+                () -> handle("chat.send", obj("attachments", array(id))));
+            assertTrue(ioFailure.getCause() instanceof FileNotFoundException);
+            assertEquals(1, diagnostics.size());
+            JSONObject original = diagnostics.get(0);
+            assertEquals("chat", original.getString("operation"));
+            assertEquals("io_failure", original.getString("errorCode"));
+
+            String missing = new File(attachment, "stale-mention.txt").getAbsolutePath();
+            assertChatInputRefused(obj("text", "   "), "메시지나 첨부 파일을 추가해 주세요.");
+            assertChatInputRefused(obj("text", "x".repeat(50001)), "메시지는 최대 50,000자까지 입력할 수 있습니다.");
+            assertChatInputRefused(obj("mentions", array(obj("name", "selected file", "path", missing))), "멘션 파일을 읽을 수 없습니다.");
+            assertEquals(1, diagnostics.size());
+            assertSame(original, diagnostics.get(0));
+        } finally { remove(attachment); }
+    }
+    private void assertChatInputRefused(JSONObject args, String message) {
+        var failure = assertThrows(ExecutionException.class, () -> handle("chat.send", args));
+        assertTrue(failure.getCause() instanceof DiagnosticFailure.InputRejected);
+        assertEquals(Texts.t(message), failure.getCause().getMessage());
+    }
     @Test public void oldProcessDisconnectCannotReportOrBorrowReplacementMeasurements() throws Exception {
         Child old = new Child(), replacement = new Child();
         field("process", replacement); field("ready", true);
@@ -146,6 +175,30 @@ public class EngineDiagnosticTest {
         assertEquals("start", diagnostic.getString("operation"));
         assertEquals(-1, diagnostic.getLong("spawnMs"));
         assertFalse(diagnostic.getBoolean("processAlive"));
+    }
+    @Test public void unansweredModelsRefreshRecordsItsOwnRequestDeadline() throws Exception {
+        var sent = new ByteArrayOutputStream();
+        try (var rpc = new RpcClient(InputStream.nullInputStream(), sent, new RpcClient.Listener() {
+            public void notification(String method, JSONObject params) {}
+            public void request(Object id, String method, JSONObject params) {}
+            public void disconnected(Throwable error) {}
+        })) {
+            field("process", new Child()); field("rpc", rpc); field("ready", true);
+            var result = new CompletableFuture<JSONObject>();
+            engine.handle("models.refresh", obj(), (value, error) -> {
+                if (error == null) result.complete(value); else result.completeExceptionally(error);
+            });
+            var failure = assertThrows(ExecutionException.class, () -> result.get(25, TimeUnit.SECONDS));
+            assertTrue(failure.getCause() instanceof TimeoutException);
+            assertEquals("model/list", parse(sent.toString("UTF-8").trim()).getString("method"));
+            assertEquals(1, diagnostics.size());
+            var report = DiagnosticReport.build(diagnostics.get(0), "0.6.3", 31, "arm64", "other", "tablet", "le4gb", "4k");
+            assertEquals("request_timeout", report.getString("errorCode"));
+            assertEquals("other", report.getString("operation"));
+            assertTrue(report.getLong("elapsedMs") >= 10000);
+            assertEquals(-1, report.getLong("firstByteMs"));
+            assertFalse(report.toString().contains("model/list"));
+        }
     }
     @Test public void loginRpcFailureRetainsStageAndSafeExceptionCategory() throws Exception {
         engine.setTestTransport((method, params) -> {

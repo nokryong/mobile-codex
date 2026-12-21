@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Bidirectional JSONL JSON-RPC, including server-initiated approval/tool calls. */
 public final class RpcClient implements AutoCloseable {
+    public static final int DEFAULT_TIMEOUT_SECONDS = 60;
     public interface Listener {
         void notification(String method, JSONObject params);
         void request(Object id, String method, JSONObject params);
@@ -46,7 +47,7 @@ public final class RpcClient implements AutoCloseable {
         reader.start();
     }
     public CompletableFuture<JSONObject> request(String method, JSONObject params) {
-        return request(method, params, 60);
+        return request(method, params, DEFAULT_TIMEOUT_SECONDS);
     }
     public CompletableFuture<JSONObject> request(String method, JSONObject params, long timeoutSeconds) {
         long id = ids.getAndIncrement();
@@ -56,11 +57,13 @@ public final class RpcClient implements AutoCloseable {
             if (closed) { result.completeExceptionally(closedException()); return result; }
             pending.put(key, result);
         }
+        long began = System.nanoTime();
         ScheduledFuture<?> timeout;
         try {
             timeout = timer.schedule(() -> {
                 CompletableFuture<JSONObject> value = pending.remove(key);
-                if (value != null) value.completeExceptionally(new TimeoutException(method + t(" 응답 시간 초과")));
+                if (value != null) value.completeExceptionally(new DiagnosticFailure.RpcTimeout(
+                    method + t(" 응답 시간 초과"), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)));
             }, timeoutSeconds, TimeUnit.SECONDS);
         } catch (RejectedExecutionException closedTimer) {
             pending.remove(key); result.completeExceptionally(closedException()); return result;
