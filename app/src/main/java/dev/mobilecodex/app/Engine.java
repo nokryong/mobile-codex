@@ -3146,6 +3146,9 @@ public final class Engine {
         try {
             if (method.startsWith("thread/realtime/")) { liveNotification(method, p); return; }
             if (method.equals("account/login/completed")) {
+                // A delayed completion for a previous retry must not finish or roll back the current login.
+                if (pendingLogin != null && p.opt("loginId") instanceof String completedId
+                        && !completedId.isBlank() && !pendingLogin.id().equals(completedId)) return;
                 Long began = loginStartFor(p);
                 if (began != null) pendingLogin = null;
                 loginInProgress = false;

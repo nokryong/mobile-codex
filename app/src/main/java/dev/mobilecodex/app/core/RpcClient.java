@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -18,11 +19,14 @@ public final class RpcClient implements AutoCloseable {
         void disconnected(Throwable error);
     }
     private final BufferedReader input;
-    private final Writer output;
+    private final OutputStream output;
     private final Listener listener;
     private final AtomicLong ids = new AtomicLong(1);
     private final Map<String, CompletableFuture<JSONObject>> pending = new ConcurrentHashMap<>();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+    private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<>(), task -> daemon(task, "codex-json-rpc-writer"));
+    private final Set<CompletableFuture<Void>> pendingSends = ConcurrentHashMap.newKeySet();
     private final Object transportLock = new Object();
     private volatile boolean closed;
     private final StartupDiagnostics diagnostics;
@@ -38,13 +42,16 @@ public final class RpcClient implements AutoCloseable {
             @Override public int read(byte[] bytes, int offset, int length) throws IOException { int count = in.read(bytes, offset, length); diagnostics.bytes(count); return count; }
         };
         this.input = new BufferedReader(new InputStreamReader(counted, StandardCharsets.UTF_8));
-        this.output = new OutputStreamWriter(output, StandardCharsets.UTF_8);
+        this.output = output;
         this.listener = listener;
     }
     public void start() {
-        Thread reader = new Thread(this::readLoop, "codex-json-rpc");
-        reader.setDaemon(true);
-        reader.start();
+        daemon(this::readLoop, "codex-json-rpc").start();
+    }
+    private static Thread daemon(Runnable task, String name) {
+        Thread thread = new Thread(task, name);
+        thread.setDaemon(true);
+        return thread;
     }
     public CompletableFuture<JSONObject> request(String method, JSONObject params) {
         return request(method, params, DEFAULT_TIMEOUT_SECONDS);
@@ -53,26 +60,31 @@ public final class RpcClient implements AutoCloseable {
         long id = ids.getAndIncrement();
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         String key = String.valueOf(id);
+        byte[] frame = frame(Json.obj("id", id, "method", method, "params", params));
+        long began = System.nanoTime();
+        long budget = TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        Runnable write = () -> {
+            synchronized (transportLock) {
+                if (closed || result.isDone() || pending.get(key) != result
+                        || System.nanoTime() - began >= budget) return;
+                // This frame is now in flight. Its bytes may reach the peer even if
+                // the request expires during write/flush. Never retry such a frame.
+            }
+            write(frame);
+        };
         synchronized (transportLock) {
             if (closed) { result.completeExceptionally(closedException()); return result; }
             pending.put(key, result);
-        }
-        long began = System.nanoTime();
-        ScheduledFuture<?> timeout;
-        try {
-            timeout = timer.schedule(() -> {
-                CompletableFuture<JSONObject> value = pending.remove(key);
-                if (value != null) value.completeExceptionally(new DiagnosticFailure.RpcTimeout(
+            ScheduledFuture<?> timeout = timer.schedule(() -> {
+                if (pending.remove(key, result)) result.completeExceptionally(new DiagnosticFailure.RpcTimeout(
                     method + t(" 응답 시간 초과"), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)));
-            }, timeoutSeconds, TimeUnit.SECONDS);
-        } catch (RejectedExecutionException closedTimer) {
-            pending.remove(key); result.completeExceptionally(closedException()); return result;
-        }
-        result.whenComplete((v, e) -> timeout.cancel(false));
-        try { send(Json.obj("id", id, "method", method, "params", params)); }
-        catch (IOException e) {
-            pending.remove(key);
-            result.completeExceptionally(e);
+            }, Math.max(0L, budget) - (System.nanoTime() - began), TimeUnit.NANOSECONDS);
+            writer.execute(write);
+            result.whenComplete((v, e) -> {
+                timeout.cancel(false);
+                pending.remove(key, result);
+                writer.remove(write);
+            });
         }
         return result;
     }
@@ -86,13 +98,33 @@ public final class RpcClient implements AutoCloseable {
         send(Json.obj("id", id, "error", Json.obj("code", -32601, "message", message)));
     }
     private void send(JSONObject value) throws IOException {
-        IOException failure = null;
+        byte[] frame = frame(value);
+        CompletableFuture<Void> sent = new CompletableFuture<>();
         synchronized (transportLock) {
             if (closed) throw closedException();
-            try { output.write(value.toString()); output.write('\n'); output.flush(); diagnostics.written(); }
-            catch (IOException e) { failure = new RpcTransportClosed(t("Codex 통신이 끊겼습니다."), e); }
+            pendingSends.add(sent);
+            writer.execute(() -> {
+                synchronized (transportLock) {
+                    if (closed) return;
+                }
+                if (write(frame)) sent.complete(null);
+            });
         }
-        if (failure != null) { disconnect(failure); throw failure; }
+        try { sent.join(); }
+        catch (CompletionException e) { throw (IOException) e.getCause(); }
+        finally { pendingSends.remove(sent); }
+    }
+    private static byte[] frame(JSONObject value) {
+        return (value.toString() + '\n').getBytes(StandardCharsets.UTF_8);
+    }
+    private boolean write(byte[] frame) {
+        try {
+            output.write(frame); output.flush(); diagnostics.written();
+            return true;
+        } catch (IOException e) {
+            disconnect(new RpcTransportClosed(t("Codex 통신이 끊겼습니다."), e));
+            return false;
+        }
     }
     private void readLoop() {
         Throwable cause = new EOFException(t("Codex 실행이 종료되었습니다."));
@@ -164,11 +196,16 @@ public final class RpcClient implements AutoCloseable {
             closed = true; closeError = error;
         }
         timer.shutdownNow();
+        writer.getQueue().clear();
+        writer.shutdown();
+        // A pipe's close can wait on a blocked write. Let callers and the process
+        // owner proceed with teardown without waiting for the stream.
+        daemon(() -> {
+            try { output.close(); } catch (IOException ignored) {}
+        }, "codex-json-rpc-close").start();
         pending.values().forEach(f -> f.completeExceptionally(closedException()));
         pending.clear();
-        // Closing a BufferedReader from another thread can wait on a blocked read.
-        // The owner destroys its Process, which closes the underlying pipe.
-        try { output.close(); } catch (IOException ignored) {}
+        pendingSends.forEach(f -> f.completeExceptionally(closedException()));
         return true;
     }
     @Override public void close() {
