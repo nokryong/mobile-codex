@@ -30,6 +30,25 @@ public class RpcClientTest {
             assertThrows(ExecutionException.class, () -> a.get());
         }
     }
+    @Test public void shortDeadlineRemovesOnlyThatRequestAndReportsMeasuredTime() throws Exception {
+        var stats = new StartupDiagnostics();
+        try (var rpc = new RpcClient(InputStream.nullInputStream(), new ByteArrayOutputStream(), listener(new AtomicReference<>()), stats)) {
+            var slow = rpc.request("private-method", obj(), 1);
+            var other = rpc.request("other", obj());
+            var failure = assertThrows(ExecutionException.class, () -> slow.get(5, TimeUnit.SECONDS));
+            assertTrue(failure.getCause() instanceof TimeoutException);
+            JSONObject report = DiagnosticFailure.snapshot(failure, new Object());
+            assertEquals("request_timeout", report.getString("errorCode"));
+            assertTrue(report.getLong("elapsedMs") >= 1000);
+            assertEquals(0, report.getLong("elapsedMs") % 100);
+            assertFalse(report.toString().contains("private-method"));
+            rpc.accept(obj("id", 1, "result", obj()));
+            assertEquals(1, stats.snapshot("ready", "active", true, -1, "none").getLong("unmatchedIds"));
+            assertFalse(other.isDone());
+            rpc.accept(obj("id", 2, "result", obj("ok", true)));
+            assertTrue(other.get(1, TimeUnit.SECONDS).getBoolean("ok"));
+        }
+    }
     @Test public void closingFailsOutstandingRequests() {
         RpcClient rpc = new RpcClient(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(), listener(new AtomicReference<>()));
         CompletableFuture<JSONObject> pending = rpc.request("turn/start", obj()); rpc.close();

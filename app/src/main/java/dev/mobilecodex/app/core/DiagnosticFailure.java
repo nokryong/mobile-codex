@@ -38,6 +38,8 @@ public final class DiagnosticFailure extends IOException {
             if (cause instanceof RpcFailure remote) return generic(remote.category);
             if (cause instanceof RpcTransportClosed) return generic("transport_closed");
             if (cause instanceof StorageFailure) return generic("storage_failure");
+            if (cause instanceof RpcTimeout timeout) return obj("errorCode", "request_timeout", "stage", "unknown",
+                "homeKind", "unknown", "elapsedMs", timeout.elapsedMs);
             if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException) return generic("request_timeout");
             if (cause instanceof SecurityException) return generic("permission_denied");
             if (cause instanceof org.json.JSONException) return generic("invalid_response");
@@ -76,6 +78,14 @@ public final class DiagnosticFailure extends IOException {
     /** The existing error is shown to the user; no failure report is recorded. */
     public static final class InputRejected extends IOException {
         public InputRejected(String message) { super(message); }
+    }
+    /** Keep the timeout type for startup and ambiguous-turn recovery; never report the RPC method. */
+    static final class RpcTimeout extends java.util.concurrent.TimeoutException {
+        final long elapsedMs;
+        RpcTimeout(String message, long elapsedMs) {
+            super(message);
+            this.elapsedMs = Math.max(0, Math.min(600000, elapsedMs)) / 100 * 100;
+        }
     }
     static final class RpcTransportClosed extends IOException {
         RpcTransportClosed(String message, Throwable cause) { super(message, cause); }

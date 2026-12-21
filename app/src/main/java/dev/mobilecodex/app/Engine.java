@@ -1744,11 +1744,12 @@ public final class Engine {
         publish();
         stopServiceIfIdle();
     }
-    private JSONObject call(String method, JSONObject params) throws Exception { return call(method, params, 65); }
+    private JSONObject call(String method, JSONObject params) throws Exception { return call(method, params, RpcClient.DEFAULT_TIMEOUT_SECONDS); }
     private JSONObject call(String method, JSONObject params, int timeoutSeconds) throws Exception {
         if (testTransport != null) return testTransport.call(method, params);
         if (rpc == null) throw new IOException(t("먼저 Codex를 시작해 주세요."));
-        return rpc.request(method, params).get(timeoutSeconds, TimeUnit.SECONDS);
+        // Expiry must retire the pending request, not just stop this caller from waiting.
+        return rpc.request(method, params, timeoutSeconds).get();
     }
     private JSONObject requestAccount() throws Exception {
         // Do not force a refresh here. In app-server v0.155.1,
@@ -2136,7 +2137,13 @@ public final class Engine {
             if (path.startsWith("app://") || path.startsWith("plugin://")) result.put(obj("type", "mention", "name", name, "path", path));
             else if (new File(path).isAbsolute()) {
                 File file = new File(path).getCanonicalFile();
-                if (!file.isFile() || !allowedMentionFile(file)) throw new IOException(t("멘션 파일을 읽을 수 없습니다."));
+                if (!file.isFile()) {
+                    // A selected file that no longer exists is stale input. An indeterminate
+                    // filesystem result (e.g. unreadable storage) must remain reportable.
+                    if (Files.notExists(file.toPath())) throw new DiagnosticFailure.InputRejected(t("멘션 파일을 읽을 수 없습니다."));
+                    throw new IOException(t("멘션 파일을 읽을 수 없습니다."));
+                }
+                if (!allowedMentionFile(file)) throw new IOException(t("멘션 파일을 읽을 수 없습니다."));
                 result.put(obj("type", "mention", "name", name, "path", file.getAbsolutePath()));
                 result.put(obj("type", "text", "text", "Mentioned file is available at this absolute path: " + file.getAbsolutePath(), "text_elements", new JSONArray()));
             }
@@ -2835,10 +2842,10 @@ public final class Engine {
         GroupRun previousRun = group; if (previousRun != null) cancelGroup(previousRun);
         if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
         if (ProContextBuilder.MODEL_ID.equals(model)) throw new IOException(t("GPT-6-Pro 웹 모델은 전용 전송 경로를 사용해야 합니다."));
-        if (text.length() > 50000) throw new IOException(t("메시지는 최대 50,000자까지 입력할 수 있습니다."));
+        if (text.length() > 50000) throw new DiagnosticFailure.InputRejected(t("메시지는 최대 50,000자까지 입력할 수 있습니다."));
         documents.requireWorkspaceAvailable();
         JSONArray input = input(text, attachmentIds, skills, mentions);
-        if (input.length() == 0) throw new IOException(t("메시지나 첨부 파일을 추가해 주세요."));
+        if (input.length() == 0) throw new DiagnosticFailure.InputRejected(t("메시지나 첨부 파일을 추가해 주세요."));
         start();
         if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
         JSONObject defaults=providerSettings.preference("codex");
