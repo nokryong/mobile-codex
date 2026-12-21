@@ -24,6 +24,7 @@ public class EngineDiagnosticTest {
     private Engine engine;
     private final List<JSONObject> diagnostics = new CopyOnWriteArrayList<>();
     private final List<JSONObject> recoveries = new CopyOnWriteArrayList<>();
+    private final List<String> loginEvents = new CopyOnWriteArrayList<>();
     @Before public void before() throws Exception {
         var context = RuntimeEnvironment.getApplication();
         remove(new File(context.getFilesDir(), ".codex"));
@@ -31,7 +32,11 @@ public class EngineDiagnosticTest {
         Files.deleteIfExists(new File(context.getFilesDir(), "sessions.json").toPath());
         engine = new Engine(context);
         engine.attach(new Engine.Ui() {
-            @Override public void event(String name, JSONObject data) { if (name.equals("diagnostics.available")) diagnostics.add(data); if (name.equals("diagnostics.cleared")) recoveries.add(data); }
+            @Override public void event(String name, JSONObject data) {
+                if (name.equals("diagnostics.available")) diagnostics.add(data);
+                if (name.equals("diagnostics.cleared")) recoveries.add(data);
+                if (name.equals("error") || name.equals("login.completed")) loginEvents.add(name);
+            }
             @Override public void approval(Engine.Approval approval) { fail("unexpected approval"); }
         });
         handle("state");
@@ -235,19 +240,32 @@ public class EngineDiagnosticTest {
         assertThrows(ExecutionException.class, () -> handle("auth.add"));
         loginPreview(1, "login_home_prepare", "unknown");
     }
+    @Test public void mismatchedCompletionLeavesTheCurrentLoginUntouched() throws Exception {
+        engine.setTestTransport((method, params) -> obj("loginId", "current-attempt"));
+        handle("auth.login");
+        Object pending = field("pendingLogin");
+        assertNotNull(pending);
+        loginEvents.clear();
+        for (boolean success : new boolean[]{false, true}) {
+            notification("account/login/completed", obj("success", success, "loginId", "previous-attempt"));
+            assertEquals(true, field("loginInProgress"));
+            assertSame(pending, field("pendingLogin"));
+            assertTrue(diagnostics.isEmpty());
+            assertTrue(loginEvents.isEmpty());
+        }
+    }
     @Test public void completionOnlyUsesTheMatchingAttemptClockAndNeverClassifiesItsText() throws Exception {
         engine.setTestTransport((method, params) -> obj("loginId", "private-attempt"));
         handle("auth.login");
         org.robolectric.shadows.ShadowSystemClock.advanceBy(350, TimeUnit.MILLISECONDS);
-        for (String id : List.of("private-other", "private-attempt", "private-attempt")) {
-            notification("account/login/completed", obj("success", false, "loginId", id,
-                "error", "timeout permission denied private-token@example.test /private/path"));
-        }
-        assertTrue(loginPreview(0, "login_result", "unknown").isNull("elapsedMs"));
-        long elapsed = loginPreview(1, "login_result", "unknown").getLong("elapsedMs");
+        JSONObject completion = obj("success", false, "loginId", "private-attempt",
+            "error", "timeout permission denied private-token@example.test /private/path");
+        notification("account/login/completed", completion);
+        long elapsed = loginPreview(0, "login_result", "unknown").getLong("elapsedMs");
         assertTrue(elapsed >= 300);
         assertEquals(0, elapsed % 100);
-        assertTrue(loginPreview(2, "login_result", "unknown").isNull("elapsedMs"));
+        notification("account/login/completed", completion);
+        assertTrue(loginPreview(1, "login_result", "unknown").isNull("elapsedMs"));
     }
     @Test public void remoteAccountReadAndLocalCredentialApplicationHaveSeparateStages() throws Exception {
         engine.setTestTransport((method, params) -> {

@@ -2062,6 +2062,7 @@
   async function startLogin(add = false) {
     if (C.isLoggedIn(state.account) && !add) return openAccountSettings();
     if (!add && !accountNeedsLogin()) return openAccountSettings();
+    $('login-help').textContent = t('로그인이 완료되면 이 화면으로 돌아오세요.');
     show('login-dialog'); $('device-code').textContent = t('연결 준비 중'); $('open-login').disabled = true;
     login = await call(add ? 'auth.add' : 'auth.login');
     if (!C.safeLoginUrl(login?.verificationUrl) || typeof login.userCode !== 'string' || !login.userCode.trim()) {
@@ -2987,7 +2988,15 @@
     else if (name === 'voice.state') drawDictation(data);
     else if (name === 'voice.changed') recoverVoiceInput();
     else if (name === 'attachments.picked') acceptPickedAttachments(data, data.draftKey || '');
-    else if (name === 'login.completed') { if (data.success) { login = null; close('login-dialog'); toast(t('ChatGPT 계정을 연결했습니다.')); } else $('login-help').textContent = data.error || t('로그인이 취소되었습니다. 다시 연결해 주세요.'); }
+    else if (name === 'login.completed') {
+      const currentId = login?.loginId, completedId = data.loginId;
+      if (typeof currentId === 'string' && currentId.trim() && typeof completedId === 'string' && completedId.trim() && currentId !== completedId) return;
+      if (data.success) {
+        login = null; close('login-dialog'); toast(t('ChatGPT 계정을 연결했습니다.'));
+      } else if ($('login-dialog').open) {
+        $('login-help').textContent = data.error || t('로그인이 취소되었습니다. 다시 연결해 주세요.');
+      }
+    }
     else if (name === 'terminal.state') renderTerminal(data);
     else if (name === 'terminal.inputError' && data.id === terminalState.id && data.revision > terminalState.revision && terminalState.running && !terminalState.stopping) {
       terminalState.revision = data.revision;

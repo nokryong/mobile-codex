@@ -4,6 +4,7 @@ import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 import static dev.mobilecodex.app.core.Json.*;
@@ -19,13 +20,15 @@ public class RpcClientTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream(); AtomicReference<String> event = new AtomicReference<>();
         try (RpcClient rpc = new RpcClient(new ByteArrayInputStream(new byte[0]), out, listener(event))) {
             CompletableFuture<JSONObject> a = rpc.request("one", obj()), b = rpc.request("two", obj());
-            rpc.accept(obj("id", 2, "result", obj("value", "second")));
-            assertEquals("second", b.get().getString("value")); assertFalse(a.isDone());
             rpc.accept(obj("id", "approval-7", "method", "item/commandExecution/requestApproval", "params", obj()));
             assertEquals("approval-7:item/commandExecution/requestApproval", event.get());
             rpc.respond("approval-7", obj("decision", "accept"));
             String[] lines = out.toString(StandardCharsets.UTF_8).strip().split("\n");
+            assertEquals("one", parse(lines[0]).getString("method"));
+            assertEquals("two", parse(lines[1]).getString("method"));
             assertEquals("approval-7", parse(lines[2]).getString("id"));
+            rpc.accept(obj("id", 2, "result", obj("value", "second")));
+            assertEquals("second", b.get().getString("value")); assertFalse(a.isDone());
             rpc.accept(obj("id", 1, "error", obj("code", -1, "message", "denied")));
             assertThrows(ExecutionException.class, () -> a.get());
         }
@@ -47,6 +50,78 @@ public class RpcClientTest {
             assertFalse(other.isDone());
             rpc.accept(obj("id", 2, "result", obj("ok", true)));
             assertTrue(other.get(1, TimeUnit.SECONDS).getBoolean("ok"));
+        }
+    }
+    private static final class StalledOutput extends OutputStream {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final AtomicBoolean first = new AtomicBoolean(true);
+        final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        @Override public void write(int value) { received.write(value); }
+        @Override public void write(byte[] bytes, int offset, int count) throws IOException {
+            if (first.getAndSet(false)) {
+                entered.countDown();
+                awaitRelease();
+            }
+            received.write(bytes, offset, count);
+        }
+        // A real pipe's close can contend with a blocked write.
+        @Override public void close() throws IOException { awaitRelease(); }
+        private void awaitRelease() throws IOException {
+            try {
+                if (!release.await(15, TimeUnit.SECONDS)) throw new IOException("test stream not released");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+        }
+    }
+    @Test public void deadlineDoesNotWaitForAnInFlightWriteAndSkipsExpiredQueuedFrames() throws Exception {
+        var out = new StalledOutput();
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try (var rpc = new RpcClient(InputStream.nullInputStream(), out, listener(new AtomicReference<>()))) {
+            var sending = caller.submit(() -> rpc.request("in-flight", obj(), 1));
+            assertTrue(out.entered.await(3, TimeUnit.SECONDS));
+            var inFlight = sending.get(2, TimeUnit.SECONDS);
+            // Register a second request only after the writer has entered the blocked stream.
+            var queued = caller.submit(() -> rpc.request("queued-expired", obj(), 1)).get(2, TimeUnit.SECONDS);
+            var inFlightFailure = assertThrows(ExecutionException.class, () -> inFlight.get(3, TimeUnit.SECONDS));
+            var queuedFailure = assertThrows(ExecutionException.class, () -> queued.get(3, TimeUnit.SECONDS));
+            assertTrue(inFlightFailure.getCause() instanceof TimeoutException);
+            assertTrue(queuedFailure.getCause() instanceof TimeoutException);
+            assertEquals(0, out.received.size());
+
+            var healthy = rpc.request("healthy", obj());
+            out.release.countDown();
+            rpc.notify("barrier", obj()); // All earlier live frames have drained.
+            String[] lines = out.received.toString(StandardCharsets.UTF_8).strip().split("\n");
+            assertEquals(3, lines.length);
+            assertEquals("in-flight", parse(lines[0]).getString("method")); // Already started, not retractable.
+            assertEquals("healthy", parse(lines[1]).getString("method"));
+            assertEquals("barrier", parse(lines[2]).getString("method"));
+            rpc.accept(obj("id", 3, "result", obj("ok", true)));
+            assertTrue(healthy.get(1, TimeUnit.SECONDS).getBoolean("ok"));
+        } finally {
+            out.release.countDown();
+            caller.shutdownNow();
+        }
+    }
+    @Test public void closeFailsInflightAndQueuedRequestsWithoutWaitingForTheStream() throws Exception {
+        var out = new StalledOutput();
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try (var rpc = new RpcClient(InputStream.nullInputStream(), out, listener(new AtomicReference<>()))) {
+            var sending = caller.submit(() -> rpc.request("in-flight", obj()));
+            assertTrue(out.entered.await(3, TimeUnit.SECONDS));
+            var inFlight = sending.get(2, TimeUnit.SECONDS);
+            var queued = caller.submit(() -> rpc.request("queued", obj())).get(2, TimeUnit.SECONDS);
+            caller.submit(rpc::close).get(2, TimeUnit.SECONDS);
+            assertTrue(rpc.isClosed());
+            assertTrue(inFlight.isCompletedExceptionally());
+            assertTrue(queued.isCompletedExceptionally());
+            assertTrue(rpc.request("after-close", obj()).isCompletedExceptionally());
+        } finally {
+            out.release.countDown();
+            caller.shutdownNow();
         }
     }
     @Test public void closingFailsOutstandingRequests() {
