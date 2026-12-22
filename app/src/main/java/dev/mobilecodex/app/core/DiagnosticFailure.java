@@ -64,6 +64,14 @@ public final class DiagnosticFailure extends IOException {
         measured.put("failureKind", kind);
         return new DiagnosticFailure(error == null ? null : error.getMessage(), error, operation, measured);
     }
+    /** Completion notifications carry only a free-form upstream error. Freeze a coarse
+     *  classification without copying any message, code, token, URL or account data. */
+    public static DiagnosticFailure loginResult(String error, Object operation, String homeKind, Long elapsedMs) throws org.json.JSONException {
+        DiagnosticFailure result = login(null, operation, "login_result", homeKind, elapsedMs);
+        JSONObject measured = snapshot(result, operation);
+        measured.put("failureKind", LoginResultCategory.classify(error));
+        return new DiagnosticFailure(null, null, operation, measured);
+    }
     private static String loginFailureKind(Throwable cause, Object operation) {
         for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
             if (cause instanceof DiagnosticFailure measured && measured.operation != operation) break;

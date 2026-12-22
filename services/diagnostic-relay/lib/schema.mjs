@@ -59,7 +59,8 @@ function reportFields(schema) {
       'login_account_apply', 'login_limits_read', 'login_promote', 'login_restart', 'login_restore', 'login_cancel',
       'runtime_prepare', 'runtime_check', 'config_prepare', 'environment_prepare', 'service_start', 'before_spawn',
       'spawned', 'initialize_sent', 'initialized', 'account_read', 'limits_read', 'conversation_restore', 'ready', 'running']),
-    failureKind: oneOf(['unknown', 'busy', 'file_missing', 'permission_denied', 'timeout'])};
+    failureKind: oneOf(['unknown', 'busy', 'file_missing', 'permission_denied', 'timeout',
+      'cancelled', 'token_exchange', 'device_poll_http', 'device_poll_rate_limited', 'device_poll_server_error'])};
 }
 
 // Deliberately a flat scalar format. Reject duplicate keys, escaping, nested

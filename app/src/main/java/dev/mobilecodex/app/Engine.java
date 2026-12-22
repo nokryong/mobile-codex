@@ -3210,7 +3210,8 @@ public final class Engine {
                     try { restoreConversation(); }
                     catch (Exception restoreError) { error("chat.resume", obj("message", unwrap(restoreError).getMessage()), restoreError); }
                 } else {
-                    error("auth.login", obj("message", p.optString("error", t("로그인이 취소되었습니다."))), loginFailure(null, "login_result", began));
+                    error("auth.login", obj("message", p.optString("error", t("로그인이 취소되었습니다."))), DiagnosticFailure.loginResult(p.opt("error") instanceof String text ? text : null, diagnosticOperation,
+                         processHome.equals(codexHome.root()) ? "active" : "pending", began == null ? null : loginElapsed(began)));
                     try { restoreAccountAfterCancelledLogin(); }
                     catch (Exception restoreError) {
                         error("auth.login", obj("message", t("이전 계정을 복원하지 못했습니다: ") + unwrap(restoreError).getMessage()),

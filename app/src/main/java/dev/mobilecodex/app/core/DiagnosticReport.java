@@ -54,7 +54,8 @@ public final class DiagnosticReport {
             "deviceClass", choice(deviceClass, "phone", "tablet"), "ramClass", choice(ramClass, "unknown", "le4gb", "le8gb", "gt8gb"),
             "pageSize", choice(pageSize, "unknown", "4k", "16k", "other"));
         if (login) {
-            try { value.put("failureKind", choice(source.optString("failureKind"), "unknown", "busy", "file_missing", "permission_denied", "timeout")); }
+            try { value.put("failureKind", choice(source.optString("failureKind"), "unknown", "busy", "file_missing", "permission_denied", "timeout",
+                "cancelled", "token_exchange", "device_poll_http", "device_poll_rate_limited", "device_poll_server_error")); }
             catch (Exception impossible) { throw new IllegalStateException(impossible); }
         }
         for (String key : Set.of("spawnMs", "writeMs", "firstByteMs", "responseMs")) {
