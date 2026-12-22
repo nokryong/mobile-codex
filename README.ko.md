@@ -4,11 +4,15 @@
 
 Android에서 Codex로 프로젝트를 열고 Claude·Gemini와 함께 작업하세요. 파일을 편집하고 Git 변경 내용을 검토하는 데 필요한 Codex 앱 서버, Git, Python, Node.js가 APK에 들어 있습니다. 별도의 PC 서버나 Termux 앱을 설치할 필요가 없습니다.
 
-**0.6.5** · ARM64 · Android 10 이상 · 제작 [nokryong](https://github.com/nokryong)
+**0.6.6** · ARM64 · Android 10 이상 · 제작 [nokryong](https://github.com/nokryong)
 
-[APK 다운로드](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.5 릴리즈 노트](docs/releases/0.6.5.md#한국어) · [빌드 기록](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [문제 신고](https://github.com/nokryong/mobile-codex/issues)
+[APK 다운로드](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.6 릴리즈 노트](docs/releases/0.6.6.md#한국어) · [빌드 기록](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [문제 신고](https://github.com/nokryong/mobile-codex/issues)
 
 > Mobile Codex는 독립 개발한 클라이언트입니다. OpenAI가 배포하는 공식 앱이 아닙니다. Codex에 요청하려면 인터넷 연결과 사용 권한이 있는 계정이 필요합니다. 파일 작업과 셸 명령은 Android 기기에서 실행합니다.
+
+## 0.6.6의 새로운 기능
+
+로그인 진단에서 취소, 인증 코드 만료, 인증 서버 조회 실패, 요청 제한, 서버 오류와 토큰 교환 실패를 구분합니다. 오류 원문이나 계정 정보는 포함하지 않으며 알 수 없는 원인은 그대로 기록합니다.
 
 ## 0.6.5의 새로운 기능
 
@@ -50,7 +54,7 @@ Codex 로그인을 다시 시도하면 이전 오류 안내를 지웁니다. 이
 ## 설치와 업데이트
 
 1. **Android 10 이상 ARM64 기기**에서 Android System WebView를 최신 상태로 준비하세요. [공식 릴리즈](https://github.com/nokryong/mobile-codex/releases/latest)에서 이름이 `-arm64.apk`로 끝나는 파일을 받으세요.
-2. 파일을 직접 검증하려면 같은 이름의 `.apk.sha256` 파일도 받으세요. 같은 폴더에서 `sha256sum -c mobile-codex-0.6.5-arm64.apk.sha256`을 실행하거나, PowerShell에서 `Get-FileHash .\mobile-codex-0.6.5-arm64.apk -Algorithm SHA256` 결과를 공개된 값과 비교하세요.
+2. 파일을 직접 검증하려면 같은 이름의 `.apk.sha256` 파일도 받으세요. 같은 폴더에서 `sha256sum -c mobile-codex-0.6.6-arm64.apk.sha256`을 실행하거나, PowerShell에서 `Get-FileHash .\mobile-codex-0.6.6-arm64.apk -Algorithm SHA256` 결과를 공개된 값과 비교하세요.
 3. APK를 열고 Android 설치 안내를 따르세요. 파일을 여는 앱에 이 출처의 설치 권한이 필요할 수 있습니다. 기기 보호 기능은 켜 두세요. 설치가 차단되거나 서명이 다르다는 안내가 나오면 파일 출처와 기존 앱의 배포 경로를 먼저 확인하세요.
 
 **이미 설치했다면 기존 앱을 유지한 채 업데이트하세요.** 앱을 지우면 내부 대화, 로그인 정보, 복구 사본도 삭제됩니다. 0.5.2부터 공식 저장소를 쓸 때 앱을 열거나 돌아오면 최대 6시간에 한 번 새 버전을 확인합니다. 요금이 부과되지 않는 Wi-Fi에서만 미리 받습니다. 다른 저장소는 직접 확인하세요. **설정 → 업데이트**에서 확인·다운로드·취소·릴리즈 노트 보기를 할 수 있습니다. 설치는 Android 화면에서 직접 승인합니다.

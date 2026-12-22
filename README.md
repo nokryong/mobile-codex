@@ -4,11 +4,15 @@
 
 Run Codex on Android, invite Claude or Gemini to the conversation, and review changes in the same project. The APK bundles the Codex app-server, Git, Python and Node.js. You can work directly on your device without a separate PC server or a Termux installation.
 
-**0.6.5** · ARM64 · Android 10+ · [nokryong](https://github.com/nokryong)
+**0.6.6** · ARM64 · Android 10+ · [nokryong](https://github.com/nokryong)
 
-[Download the APK](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.5 release notes](docs/releases/0.6.5.md#english) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
+[Download the APK](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.6 release notes](docs/releases/0.6.6.md#english) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
 
 > Mobile Codex is an independent client. OpenAI does not publish this app. Codex requests require internet access and a compatible account. File and command tools run on your device.
+
+## What’s new in 0.6.6
+
+Sign-in diagnostics now distinguish cancellation, code expiry, HTTP polling failures, rate limits, server errors and token exchange failures without including raw error messages or account information. Unknown causes remain unknown.
 
 ## What’s new in 0.6.5
 
@@ -50,7 +54,7 @@ This release also fixes an issue that could lose the end of a streaming reply wh
 ## Install and update
 
 1. Use an **ARM64 device running Android 10 or later** with an up-to-date Android System WebView. Open the [official release](https://github.com/nokryong/mobile-codex/releases/latest) and download the file ending in `-arm64.apk`.
-2. For a manual integrity check, download the matching `.apk.sha256` file. In the same folder, run `sha256sum -c mobile-codex-0.6.5-arm64.apk.sha256` or compare the output of `Get-FileHash .\mobile-codex-0.6.5-arm64.apk -Algorithm SHA256` with the published digest.
+2. For a manual integrity check, download the matching `.apk.sha256` file. In the same folder, run `sha256sum -c mobile-codex-0.6.6-arm64.apk.sha256` or compare the output of `Get-FileHash .\mobile-codex-0.6.6-arm64.apk -Algorithm SHA256` with the published digest.
 3. Open the APK and follow Android’s prompt. Android may ask you to allow installs from the app opening the APK. Keep device protections enabled. If Android blocks the file or reports a signature mismatch, verify the source and the installed build before proceeding.
 
 **Already installed?** Update over the existing app. Uninstalling removes internal chats, sign-in data and recovery copies. Starting with 0.5.2, the official source is checked on app open or resume at most once every six hours. Automatic downloads use unmetered Wi-Fi. Custom sources require a manual check. Open **Settings → Updates** to check, download, cancel, view release notes or begin installation. Android asks you to confirm installation.
