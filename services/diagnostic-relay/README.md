@@ -59,12 +59,18 @@ Set the APK endpoint only to the verified production `https://*.vercel.app` alia
    profile application and nested runtime startup. It adds one field,
    `failureKind`, to distinguish a busy-engine guard, a missing file, denied
    access or a timeout when code or a typed exception establishes that fact.
-   An opaque failure notification or ambiguous I/O error yields `unknown`.
+   Login completion also maps only the pinned runtime's fixed device-code
+   error boundaries: cancellation, device-code poll timeout, poll HTTP error
+   (rate limit and server errors separately), and token exchange failure.
+   These are observations, not determinations of the underlying cause. The
+   original completion message and HTTP status text are never copied to the
+   report. Unrecognized completion messages or ambiguous I/O errors yield
+   `unknown`.
    For a completion, elapsed time is measured from the matching device-code
    attempt. An unmatched completion has null elapsed time. The protocol login ID
    stays in memory and is excluded from the preview and submission.
    Schema 3 groups by stage and failure kind. Deploy the updated relay first,
-   then release the APK. An older relay rejects schema 3. The public 0.4.0
+   then release the APK. Older relays reject schema 3 or its newly added\n   failure kinds; previously supported payloads remain accepted. The public 0.4.0
    reports show that schema 2 was accepted at submission time. The health
    endpoint does not identify the deployed source revision.
 2. Explicit Send: `POST /api/challenge`, JSON `{ "reportId": "<UUID-v4>" }`.

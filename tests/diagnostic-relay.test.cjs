@@ -84,6 +84,24 @@ test('login observations and legacy reports reach the final issue and comment bo
     assert.doesNotMatch(writes[index].body, /private-test-token|challengeId|"proof"/);
   }
 });
+test('new login outcome categories remain fixed, private and independently grouped', async () => {
+  const {reportPayload,signature}=await import(base+'schema.mjs');
+  const parse=report=>reportPayload(JSON.stringify({...report,challengeId:'a'.repeat(48),proof:0})).report;
+  const kinds=['cancelled','token_exchange','device_poll_http','device_poll_rate_limited','device_poll_server_error'];
+  const java=require('node:fs').readFileSync('app/src/main/java/dev/mobilecodex/app/core/DiagnosticReport.java','utf8');
+  const fx=await fixture();
+  for (const [i,kind] of kinds.entries()) {
+    const report={...loginCompletion,reportId:crypto.randomUUID(),failureKind:kind};
+    assert.ok(java.includes('"'+kind+'"'));
+    assert.deepEqual(parse(report),report);
+    assert.notEqual(signature(report),signature(loginCompletion));
+    assert.equal((await fx.send(report,'192.0.'+i+'.1')).status,200);
+    assert.deepEqual(fx.issues[i].report,report);
+  }
+  assert.equal(new Set(fx.issues.map(row=>signature(row.report))).size,kinds.length);
+  for(const failureKind of ['device_poll_429','private-token','token_exchange_private','device_poll_server_error@example.test'])
+    assert.throws(()=>parse({...loginCompletion,failureKind}));
+});
 test('unknown native observations are valid fixed sentinels; unsupported wire values and extra fields are rejected', async () => {
   const {reportPayload} = await import(base + 'schema.mjs');
   const parse = report => reportPayload(JSON.stringify({...report, challengeId:'a'.repeat(48), proof:0})).report;

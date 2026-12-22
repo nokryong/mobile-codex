@@ -267,6 +267,29 @@ public class EngineDiagnosticTest {
         notification("account/login/completed", completion);
         assertTrue(loginPreview(1, "login_result", "unknown").isNull("elapsedMs"));
     }
+    @Test public void loginCompletionDistinguishesPinnedRuntimeBoundariesWithoutRetainingText() throws Exception {
+        String[][] cases = {
+            {"Login was not completed", "cancelled"},
+            {"device auth timed out after 15 minutes", "timeout"},
+            {"device auth failed with status 400 Bad Request", "device_poll_http"},
+            {"device auth failed with status 429 Too Many Requests", "device_poll_rate_limited"},
+            {"device auth failed with status 503 Service Unavailable", "device_poll_server_error"},
+            {"device code exchange failed: private-token@example.test /private/path", "token_exchange"},
+            {"private-token@example.test timeout permission denied", "unknown"},
+            {"device auth failed with status 429 private-token@example.test", "unknown"}
+        };
+        for (int i = 0; i < cases.length; i++) {
+            String id = "private-attempt-" + i;
+            engine.setTestTransport((method, params) -> obj("loginId", id));
+            handle("auth.login");
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(100, TimeUnit.MILLISECONDS);
+            notification("account/login/completed", obj("success", false, "loginId", id, "error", cases[i][0]));
+            JSONObject report = loginPreview(i, "login_result", cases[i][1]);
+            assertEquals("login_failed", report.getString("errorCode"));
+            assertTrue(report.getLong("elapsedMs") >= 100);
+            assertFalse(diagnostics.get(i).toString().contains("private"));
+        }
+    }
     @Test public void remoteAccountReadAndLocalCredentialApplicationHaveSeparateStages() throws Exception {
         engine.setTestTransport((method, params) -> {
             if (method.equals("account/read")) throw new java.nio.file.AccessDeniedException("/private/path");
