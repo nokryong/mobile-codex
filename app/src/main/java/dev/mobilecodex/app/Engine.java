@@ -134,6 +134,7 @@ public final class Engine {
     // Only match elapsed time to its own device-code request. The protocol ID never enters a diagnostic.
     private record PendingLogin(String id, long began) {}
     private PendingLogin pendingLogin;
+    private final LoginCancellationTracker loginCancellations = new LoginCancellationTracker();
     private JSONObject rateLimits = new JSONObject();
     private long codexQuotaObservedAt;
     private String codexQuotaAccount="";
@@ -1201,7 +1202,10 @@ public final class Engine {
                     case "auth.cancel" -> {
                         Long began = loginStartFor(args);
                         JSONObject result;
-                        try { result = call("account/login/cancel", args); }
+                        try {
+                            result = call("account/login/cancel", args);
+                            if (began != null) loginCancellations.acknowledge(args.optString("loginId"), result.optString("status"));
+                        }
                         catch (Exception error) { throw loginFailure(error, "login_cancel", began); }
                         finally {
                             loginInProgress = false; pendingLogin = null;
@@ -1599,6 +1603,7 @@ public final class Engine {
             replacing = true;
             Process staleProcess = process; RpcClient staleRpc = rpc;
             pendingLogin = null;
+            loginCancellations.clear();
             widgetProcess = null; process = null; rpc = null; ready = false;
             // Loaded thread ids and running turns belong to the old transport. A queued
             // disconnect callback is ignored after replacement, so invalidate them here
@@ -1728,6 +1733,7 @@ public final class Engine {
             } catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
         }
         pendingLogin = null;
+        loginCancellations.clear();
         publishDiagnostic(diagnostic, duringLogin ? "auth.login" : hasRunningTurns() ? "chat.send" : "runtime.start");
         if (launched.isAlive()) launched.destroyForcibly();
         PhoneUseService.stopControl(); disableDelegation();
@@ -3146,6 +3152,10 @@ public final class Engine {
         try {
             if (method.startsWith("thread/realtime/")) { liveNotification(method, p); return; }
             if (method.equals("account/login/completed")) {
+                // An acknowledged explicit cancellation is not a login failure.
+                // The RPC result and completion are serialized on the engine queue.
+                if (loginCancellations.consume(p.optString("loginId"), p.optBoolean("success"),
+                        p.opt("error") instanceof String text ? text : null)) return;
                 // A delayed completion for a previous retry must not finish or roll back the current login.
                 if (pendingLogin != null && p.opt("loginId") instanceof String completedId
                         && !completedId.isBlank() && !pendingLogin.id().equals(completedId)) return;
@@ -3681,6 +3691,7 @@ public final class Engine {
     /** Restarts only Codex (sign-in, account switch, config). Claude/Antigravity setup keeps running. */
     private void stopCodex() {
         pendingLogin = null;
+        loginCancellations.clear();
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (roomCommand != null) roomCommand.destroy();
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "cancelled", t("Codex 실행이 중지되어 Pro 문의를 취소했습니다."), null);

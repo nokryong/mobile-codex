@@ -254,6 +254,49 @@ public class EngineDiagnosticTest {
             assertTrue(loginEvents.isEmpty());
         }
     }
+    @Test public void acknowledgedCancelDoesNotReportFailureOrInterruptRetry() throws Exception {
+        engine.setTestTransport((method, params) -> method.equals("account/login/cancel")
+            ? obj("status", "canceled") : obj("loginId", "first-attempt"));
+        handle("auth.login");
+        handle("auth.cancel", obj("loginId", "first-attempt"));
+        loginEvents.clear();
+        notification("account/login/completed", obj("success", false, "loginId", "first-attempt",
+            "error", "Login was not completed"));
+        assertTrue(diagnostics.isEmpty());
+        assertTrue(loginEvents.isEmpty());
+        assertEquals(false, field("loginInProgress"));
+
+        engine.setTestTransport((method, params) -> method.equals("account/login/cancel")
+            ? obj("status", "canceled") : obj("loginId", "second-attempt"));
+        handle("auth.login");
+        handle("auth.cancel", obj("loginId", "second-attempt"));
+        engine.setTestTransport((method, params) -> obj("loginId", "third-attempt"));
+        handle("auth.login");
+        Object pending = field("pendingLogin");
+        loginEvents.clear();
+        notification("account/login/completed", obj("success", false, "loginId", "second-attempt",
+            "error", "Login was not completed"));
+        assertTrue(diagnostics.isEmpty());
+        assertTrue(loginEvents.isEmpty());
+        assertEquals(true, field("loginInProgress"));
+        assertSame(pending, field("pendingLogin"));
+
+        // Cancellation without a confirmed user request remains diagnosable.
+        notification("account/login/completed", obj("success", false, "loginId", "third-attempt",
+            "error", "Login was not completed"));
+        loginPreview(0, "login_result", "cancelled");
+    }
+
+    @Test public void unacknowledgedCancelStillReportsCompletion() throws Exception {
+        engine.setTestTransport((method, params) -> method.equals("account/login/cancel")
+            ? obj("status", "notFound") : obj("loginId", "first-attempt"));
+        handle("auth.login");
+        handle("auth.cancel", obj("loginId", "first-attempt"));
+        notification("account/login/completed", obj("success", false, "loginId", "first-attempt",
+            "error", "Login was not completed"));
+        assertTrue(loginPreview(0, "login_result", "cancelled").isNull("elapsedMs"));
+    }
+
     @Test public void completionOnlyUsesTheMatchingAttemptClockAndNeverClassifiesItsText() throws Exception {
         engine.setTestTransport((method, params) -> obj("loginId", "private-attempt"));
         handle("auth.login");
