@@ -129,4 +129,98 @@ public class EngineRuntimeRecoveryTest {
         assertEquals("still-running", turns.get("local-saved"));
         assertSame(child, field("process")); assertFalse(rpc.isClosed());
     }
+    private JSONObject send() throws Exception {
+        CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        engine.handle("chat.send", obj("text", "continue", "model", "gpt-6-astra"), (r,e) -> {
+            if (e == null) result.complete(r); else result.completeExceptionally(e);
+        });
+        return result.get(10, TimeUnit.SECONDS);
+    }
+    private dev.mobilecodex.app.core.DiagnosticFailure.RpcFailure rpcMissing(String message) {
+        return new dev.mobilecodex.app.core.DiagnosticFailure.RpcFailure(message, obj("code", -32600));
+    }
+    @Test public void startupMissingRolloutDoesNotFailTheRuntimeOrEraseLocalHistory() throws Exception {
+        field("serverThreadId", ""); String before = session.toString();
+        List<String> calls = new ArrayList<>();
+        engine.setTestTransport((method, params) -> { calls.add(method); throw rpcMissing("no rollout found for thread id remote-saved"); });
+        Method start = Engine.class.getDeclaredMethod("start", boolean.class); start.setAccessible(true);
+        start.invoke(engine, true);
+        assertEquals(List.of("thread/resume"), calls);
+        assertTrue((Boolean)field("ready"));
+        assertEquals("", field("serverThreadId"));
+        assertEquals(before, session.toString());
+    }
+    @Test public void emptyMissingRolloutRecoversOnlyAfterSuccessfulTurn() throws Exception {
+        session.put("messages", array()); field("serverThreadId", "");
+        List<String> calls = new ArrayList<>();
+        engine.setTestTransport((method, params) -> {
+            calls.add(method);
+            return switch (method) {
+                case "thread/resume" -> throw rpcMissing("no rollout found for thread id remote-saved");
+                case "thread/start" -> obj("thread", obj("id", "replacement"));
+                case "turn/start" -> {
+                    assertEquals("replacement", params.getString("threadId"));
+                    assertEquals("remote-saved", session.getString("codexThreadId"));
+                    assertEquals(0, session.getJSONArray("messages").length());
+                    yield obj("turn", obj("id", "confirmed"));
+                }
+                default -> throw new AssertionError(method);
+            };
+        });
+        send();
+        assertEquals(List.of("thread/resume", "thread/start", "turn/start"), calls);
+        assertEquals("replacement", session.getString("codexThreadId"));
+        assertEquals("replacement", field("serverThreadId"));
+        assertEquals("local-saved", field("threadId"));
+        assertEquals(1, session.getJSONArray("messages").length());
+        assertEquals(1, ((JSONArray)field("sessions")).length());
+    }
+    @Test public void missingHistoryIsPreservedAndNeverImplicitlyTransferred() throws Exception {
+        field("serverThreadId", ""); String before = session.toString();
+        List<String> calls = new ArrayList<>();
+        engine.setTestTransport((method, params) -> { calls.add(method); throw rpcMissing("no rollout found for thread id remote-saved"); });
+        try { send(); fail("History must not be silently replaced"); }
+        catch (ExecutionException e) { assertTrue(e.getCause().getMessage().contains("보존")); }
+        assertEquals(List.of("thread/resume"), calls);
+        assertEquals(before, session.toString());
+        assertEquals("local-saved", field("threadId"));
+    }
+    @Test public void cachedThreadMissingResumesSameThreadAndRetriesOnlyOnce() throws Exception {
+        List<String> calls = new ArrayList<>();
+        engine.setTestTransport((method, params) -> {
+            calls.add(method);
+            assertEquals("remote-saved", params.getString("threadId"));
+            if (method.equals("thread/resume")) return obj();
+            if (method.equals("turn/start") && calls.size() == 1) throw rpcMissing("thread not found: remote-saved");
+            if (method.equals("turn/start")) return obj("turn", obj("id", "confirmed"));
+            throw new AssertionError(method);
+        });
+        send();
+        assertEquals(List.of("turn/start", "thread/resume", "turn/start"), calls);
+        assertEquals("remote-saved", session.getString("codexThreadId"));
+        assertEquals(2, session.getJSONArray("messages").length());
+        assertEquals("keep history", session.getJSONArray("messages").getJSONObject(0).getString("text"));
+    }
+    @Test public void unrelatedInvalidRequestDoesNotRetry() throws Exception {
+        List<String> calls = new ArrayList<>();
+        engine.setTestTransport((method, params) -> { calls.add(method); throw rpcMissing("Invalid request: invalid input"); });
+        try { send(); fail("expected rejection"); } catch (ExecutionException e) { assertEquals("Invalid request: invalid input", e.getCause().getMessage()); }
+        assertEquals(List.of("turn/start"), calls);
+        assertEquals(1, session.getJSONArray("messages").length());
+        assertEquals("remote-saved", session.getString("codexThreadId"));
+    }
+    @Test public void failedReplacementDoesNotCommitRemoteOrDuplicateMessage() throws Exception {
+        session.put("messages", array()); field("serverThreadId", "");
+        List<String> calls = new ArrayList<>();
+        engine.setTestTransport((method, params) -> {
+            calls.add(method);
+            if (method.equals("thread/resume")) throw rpcMissing("no rollout found for thread id remote-saved");
+            if (method.equals("thread/start")) return obj("thread", obj("id", "replacement"));
+            throw new IOException("transport failed before confirmation");
+        });
+        try { send(); fail("expected rejection"); } catch (ExecutionException e) { assertEquals("transport failed before confirmation", e.getCause().getMessage()); }
+        assertEquals(List.of("thread/resume", "thread/start", "turn/start"), calls);
+        assertEquals("remote-saved", session.getString("codexThreadId"));
+        assertEquals(0, session.getJSONArray("messages").length());
+    }
 }

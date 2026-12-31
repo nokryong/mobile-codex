@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import java.io.IOException;
+import dev.mobilecodex.app.core.DiagnosticFailure;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -22,7 +23,7 @@ final class ChatLibrary {
             JSONObject chat = sessions.optJSONObject(i);
             if (chat != null && !chat.optBoolean("deletionPending") && id.equals(chat.optString("id"))) return chat;
         }
-        throw new IOException(t("대화를 찾을 수 없습니다."));
+        throw new DiagnosticFailure.InputRejected(t("대화를 찾을 수 없습니다."));
     }
 
     // Metadata edits run on the engine queue. Stage only the selected chat and bookmark map.
@@ -42,7 +43,7 @@ final class ChatLibrary {
             if (item == source) { next.put(copy); found = true; }
             else next.put(item);
         }
-        if (!found) throw stale();
+        if (!found) throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
         return new Edit(next, copy);
     }
 
@@ -60,7 +61,8 @@ final class ChatLibrary {
         if (messages != null && !messageId.isBlank()) for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m != null && messageId.equals(m.optString("id"))) {
-                if (found >= 0) throw stale();
+                // Duplicate stored IDs are an invariant violation, not an expected stale UI request.
+                if (found >= 0) throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
                 found = i;
             }
         }
@@ -69,7 +71,7 @@ final class ChatLibrary {
     }
 
     private static IOException stale() {
-        return new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+        return new DiagnosticFailure.InputRejected(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
     }
 
     static String speaker(JSONObject session, JSONObject message) {
@@ -89,10 +91,10 @@ final class ChatLibrary {
         JSONObject saved = chat.optJSONObject("savedMessages");
         if (saved == null) saved = new JSONObject();
         if (expected != null && (!saved.has(messageId) || !expected.equals(saved.optString(messageId)))) {
-            throw new IOException(t("저장한 메모가 바뀌었습니다. 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("저장한 메모가 바뀌었습니다. 다시 열어 주세요."));
         }
         if (save) {
-            if (note.length() > MAX_NOTE) throw new IOException(t("메모는 500자까지 입력할 수 있습니다."));
+            if (note.length() > MAX_NOTE) throw new DiagnosticFailure.InputRejected(t("메모는 500자까지 입력할 수 있습니다."));
             if (expected != null || !saved.has(messageId)) saved.put(messageId, note.trim());
         } else {
             saved.remove(messageId);

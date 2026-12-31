@@ -1716,7 +1716,16 @@ public final class Engine {
     private void restoreConversation() throws Exception {
         // Retry tombstones only in the conversation's HOME, before resuming it.
         retryPendingDeletions();
-        if (active != null && active.optString("workspaceKey").equals(documents.key()) && documents.workspace().optBoolean("available")) resumeRemote(false);
+        if (active != null && active.optString("workspaceKey").equals(documents.key()) && documents.workspace().optBoolean("available")) {
+            String remote = activeCodexThreadId();
+            try { resumeRemote(false); }
+            catch (Exception failure) {
+                if (!MissingChatRecovery.missingRollout(failure, remote)) throw failure;
+                // A missing saved rollout is not a failed engine startup. Keep the
+                // local chat intact; the next explicit send handles recovery.
+                serverThreadId = "";
+            }
+        }
     }
     void codexDisconnected(Process launched, RpcClient connection, Throwable error, RuntimeFailure.Tail stderrTail) {
         if (process != launched || rpc != connection) return;
@@ -2018,6 +2027,28 @@ public final class Engine {
         serverThreadId = remoteId;
         restoreImageHistory();
         refreshConsultMcpAvailability(remoteId);
+    }
+    private boolean ordinaryChatRecoveryAllowed(DelegatedTurnPolicy policy, boolean consultPro) {
+        return active != null && policy == null && !consultPro && !AgentGroup.grouped(active)
+            && !active.optBoolean("deletionPending") && !active.optBoolean("approvalPending")
+            && !runningTurns.containsKey(threadId) && !groupRunning(threadId) && !busy
+            && pendingApproval == null && pendingConsultation == null && active.optJSONObject("proOperation") == null
+            && queuedChats(active).length() == 0 && !loginInProgress && stagedSwitchKey.isBlank()
+            && !accountProfiles.hasPendingAddLogin() && processHome.equals(codexHome.root());
+    }
+    /** Return a candidate remote ID only for an explicitly missing, empty native chat. */
+    private String resumeForOrdinarySend(boolean force, String model, boolean recoveryAllowed) throws Exception {
+        String remote = activeCodexThreadId();
+        try { resumeRemote(force, model); return ""; }
+        catch (Exception failure) {
+            if (!MissingChatRecovery.missingRollout(failure, remote)) throw failure;
+            serverThreadId = "";
+            if (!recoveryAllowed || !MissingChatRecovery.emptyDisposableThread(active))
+                throw new IOException(t("이 대화의 Codex 기록을 찾을 수 없습니다. 기존 대화는 보존됩니다. 대화를 분기하거나 새 대화를 시작해 주세요."), unwrap(failure));
+            String replacement = call("thread/start", threadStartParams(model)).getJSONObject("thread").getString("id");
+            if (replacement.isBlank() || remote.equals(replacement)) throw failure;
+            return replacement;
+        }
     }
     /**
      * Existing conversations can only reach Pro through the MCP bridge. Report it unavailable only
@@ -2386,12 +2417,12 @@ public final class Engine {
         Object rawThread = args.opt("threadId");
         Object rawBeforeId = args.opt("beforeId");
         if (!(rawThread instanceof String) || !(rawBeforeId instanceof String))
-            throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
         String requestedThread = (String) rawThread;
         String beforeId = (String) rawBeforeId;
         if (requestedThread.isBlank() || beforeId.isBlank() || active == null || !requestedThread.equals(threadId)
                 || !requestedThread.equals(active.optString("id")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
         JSONObject stored = session(requestedThread);
         if (stored == null || stored.optBoolean("deletionPending")) throw new IOException(t("대화를 찾을 수 없습니다."));
         JSONArray messages = stored.optJSONArray("messages");
@@ -2407,14 +2438,14 @@ public final class Engine {
     /** A search jump reads a single window, even when the hit is thousands of messages back. */
     private JSONObject locateMessage(JSONObject args) throws Exception {
         if (active == null || !threadId.equals(args.opt("threadId")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
         JSONObject chat = ChatLibrary.visible(sessions, threadId);
         JSONArray messages = chat.optJSONArray("messages");
         int cursor = ChatLibrary.locate(messages, args.getString("messageId"));
         int start = args.optBoolean("after") ? cursor + 1 :
             Math.max(0, Math.min(cursor - SNAPSHOT_MESSAGE_LIMIT / 2, messages.length() - SNAPSHOT_MESSAGE_LIMIT));
         int end = Math.min(messages.length(), start + SNAPSHOT_MESSAGE_LIMIT);
-        if (start >= end) throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+        if (start >= end) throw new DiagnosticFailure.InputRejected(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
         JSONArray page = new JSONArray();
         for (int i = start; i < end; i++) page.put(uiJsonCopy(messages.opt(i)));
         JSONObject meta = messageHistory(messages, start);
@@ -2852,7 +2883,10 @@ public final class Engine {
         documents.requireWorkspaceAvailable();
         JSONArray input = input(text, attachmentIds, skills, mentions);
         if (input.length() == 0) throw new DiagnosticFailure.InputRejected(t("메시지나 첨부 파일을 추가해 주세요."));
-        start();
+        // Startup should not treat a missing saved rollout as a dead runtime.
+        // Restore only after the exact chat/model for this send is established.
+        start(false);
+        if (!loginInProgress && processHome.equals(codexHome.root())) retryPendingDeletions();
         if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
         JSONObject defaults=providerSettings.preference("codex");
         if(active==null){
@@ -2869,6 +2903,7 @@ public final class Engine {
         String serviceTierForTurn = fastMode == null ? null : (fastMode ? fastServiceTier(actualModel) : "default");
         JSONObject candidate = null;
         String candidateRemoteId = "", candidateLocalId = "";
+        boolean recoveryAllowed = ordinaryChatRecoveryAllowed(policy, consultPro);
         if (active == null) {
             JSONObject params = threadStartParams(actualModel, policy);
             JSONObject thread = call("thread/start", params).getJSONObject("thread");
@@ -2887,7 +2922,7 @@ public final class Engine {
                 if (policy != null) DelegatedTurnPolicy.verifyServerResponse(thread,
                     policy.approvalPolicy(approvalPolicy()), permissionMode);
                 candidateRemoteId = thread.getString("id");
-            } else resumeRemote(!actualModel.equals(active.optString("model")), actualModel);
+            } else candidateRemoteId = resumeForOrdinarySend(!actualModel.equals(active.optString("model")), actualModel, recoveryAllowed);
         }
         String targetLocal = candidate == null ? threadId : candidateLocalId;
         String targetRemote = candidateRemoteId.isBlank() ? activeCodexThreadId() : candidateRemoteId;
@@ -2937,11 +2972,26 @@ public final class Engine {
             if (!actualModel.isEmpty()) params.put("model", actualModel);
             if (!effort.isEmpty()) params.put("effort", effort);
             if (serviceTierForTurn != null) params.put("serviceTierForTurn", serviceTierForTurn);
-            JSONObject turn = call("turn/start", params).optJSONObject("turn");
+            JSONObject turn;
+            try { turn = call("turn/start", params).optJSONObject("turn"); }
+            catch (Exception failure) {
+                // Only an explicit not-found rejection is known not to have begun a turn.
+                // Never replay a timeout, another RPC error, a new candidate, or pending work.
+                if (!recoveryAllowed || candidate != null || !candidateRemoteId.isBlank()
+                        || !MissingChatRecovery.unloadedThread(failure, targetRemote)) throw failure;
+                serverThreadId = "";
+                candidateRemoteId = resumeForOrdinarySend(true, actualModel, true);
+                if (!candidateRemoteId.isBlank()) targetRemote = candidateRemoteId;
+                params.put("threadId", targetRemote);
+                turn = call("turn/start", params).optJSONObject("turn");
+            }
+            if (candidate == null && !candidateRemoteId.isBlank() && !activeCodexThreadId().isBlank()
+                    && (turn == null || turn.optString("id").isBlank()))
+                throw new IOException(t("Codex 요청 실패"));
             if (candidate != null) { active = candidate; threadId = candidateLocalId; serverThreadId = candidateRemoteId; sessions.put(active); }
             else {
                 active.put("model", actualModel);
-                if (activeCodexThreadId().isBlank()) { active.put("codexThreadId", targetRemote).put("consultToolsVersion", 1); serverThreadId = targetRemote; }
+                if (!candidateRemoteId.isBlank()) { active.put("codexThreadId", targetRemote).put("consultToolsVersion", 1); serverThreadId = targetRemote; }
             }
             if (fastMode != null) active.put("fastMode", fastMode);
             active.remove("forkContextPending");
@@ -2974,7 +3024,7 @@ public final class Engine {
     }
     private void resume(String id) throws Exception {
         if (ChatLibrary.visible(sessions, id).optBoolean("archived"))
-            throw new IOException(t("보관함에서 대화를 먼저 꺼내 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("보관함에서 대화를 먼저 꺼내 주세요."));
         if (!id.equals(threadId)) stopLive();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject session = sessions.getJSONObject(i);
