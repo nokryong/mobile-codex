@@ -2411,12 +2411,12 @@ public final class Engine {
         Object rawThread = args.opt("threadId");
         Object rawBeforeId = args.opt("beforeId");
         if (!(rawThread instanceof String) || !(rawBeforeId instanceof String))
-            throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
         String requestedThread = (String) rawThread;
         String beforeId = (String) rawBeforeId;
         if (requestedThread.isBlank() || beforeId.isBlank() || active == null || !requestedThread.equals(threadId)
                 || !requestedThread.equals(active.optString("id")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
         JSONObject stored = session(requestedThread);
         if (stored == null || stored.optBoolean("deletionPending")) throw new IOException(t("대화를 찾을 수 없습니다."));
         JSONArray messages = stored.optJSONArray("messages");
@@ -2432,14 +2432,14 @@ public final class Engine {
     /** A search jump reads a single window, even when the hit is thousands of messages back. */
     private JSONObject locateMessage(JSONObject args) throws Exception {
         if (active == null || !threadId.equals(args.opt("threadId")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
         JSONObject chat = ChatLibrary.visible(sessions, threadId);
         JSONArray messages = chat.optJSONArray("messages");
         int cursor = ChatLibrary.locate(messages, args.getString("messageId"));
         int start = args.optBoolean("after") ? cursor + 1 :
             Math.max(0, Math.min(cursor - SNAPSHOT_MESSAGE_LIMIT / 2, messages.length() - SNAPSHOT_MESSAGE_LIMIT));
         int end = Math.min(messages.length(), start + SNAPSHOT_MESSAGE_LIMIT);
-        if (start >= end) throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+        if (start >= end) throw new DiagnosticFailure.InputRejected(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
         JSONArray page = new JSONArray();
         for (int i = start; i < end; i++) page.put(uiJsonCopy(messages.opt(i)));
         JSONObject meta = messageHistory(messages, start);
@@ -3018,7 +3018,7 @@ public final class Engine {
     }
     private void resume(String id) throws Exception {
         if (ChatLibrary.visible(sessions, id).optBoolean("archived"))
-            throw new IOException(t("보관함에서 대화를 먼저 꺼내 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("보관함에서 대화를 먼저 꺼내 주세요."));
         if (!id.equals(threadId)) stopLive();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject session = sessions.getJSONObject(i);

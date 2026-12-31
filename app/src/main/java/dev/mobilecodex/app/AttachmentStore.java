@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
+import dev.mobilecodex.app.core.DiagnosticFailure;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
@@ -99,12 +100,14 @@ class AttachmentStore {
     }
     JSONObject get(String id) throws Exception {
         if (id == null || !id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
-            throw new IOException(t("잘못된 첨부 파일 ID입니다."));
+            throw new DiagnosticFailure.InputRejected(t("잘못된 첨부 파일 ID입니다."));
         File folder = new File(directory, id);
         JSONObject metadata = new JSONObject(dev.mobilecodex.app.core.Utf8Files.read(new File(folder, "metadata.json").toPath()));
         File original = new File(folder, metadata.getString("filename")).getCanonicalFile();
-        if (!original.getParentFile().equals(folder.getCanonicalFile()) || !original.isFile())
-            throw new FileNotFoundException(t("첨부 파일을 찾을 수 없습니다."));
+        if (!original.getParentFile().equals(folder.getCanonicalFile()) || !original.isFile()) {
+            FileNotFoundException missing = new FileNotFoundException(t("첨부 파일을 찾을 수 없습니다."));
+            throw new DiagnosticFailure.StorageFailure(missing.getMessage(), missing);
+        }
         metadata.put("path", original.getAbsolutePath());
         return metadata;
     }
