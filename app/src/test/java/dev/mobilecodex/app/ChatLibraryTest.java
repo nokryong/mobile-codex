@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import dev.mobilecodex.app.core.DiagnosticFailure;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
@@ -17,6 +18,25 @@ public class ChatLibraryTest {
     }
     private static JSONObject chat(String id, JSONArray messages) {
         return obj("id", id, "title", "Local " + id, "workspaceKey", id, "messages", messages);
+    }
+
+    @Test public void staleHistoryIsAnInputRefusalButDuplicateIdsRemainReportable() throws Exception {
+        JSONObject row = message(1, "local");
+        JSONArray rows = array(row);
+        Object operation = new Object();
+        var stale = assertThrows(DiagnosticFailure.InputRejected.class, () -> ChatLibrary.locate(rows, "missing"));
+        assertNull(DiagnosticFailure.actionSnapshot(stale, operation));
+        var absent = assertThrows(DiagnosticFailure.InputRejected.class, () -> ChatLibrary.visible(array(), "missing"));
+        assertNull(DiagnosticFailure.actionSnapshot(absent, operation));
+        assertEquals(0, ChatLibrary.locate(rows, "m1"));
+        var duplicate = assertThrows(IOException.class, () -> ChatLibrary.locate(array(row, row), "m1"));
+        assertFalse(duplicate instanceof DiagnosticFailure.InputRejected);
+        assertEquals("io_failure", DiagnosticFailure.actionSnapshot(duplicate, operation).getString("errorCode"));
+        JSONObject selected = chat("a", rows).put("savedMessages", obj("m1", "old"));
+        var staleNote = assertThrows(DiagnosticFailure.InputRejected.class,
+            () -> ChatLibrary.saveMessage(selected, "m1", true, "new", "outdated"));
+        assertNull(DiagnosticFailure.actionSnapshot(staleNote, operation));
+        assertEquals("old", selected.getJSONObject("savedMessages").getString("m1"));
     }
 
     @Test public void metadataStagingKeepsLiveRepliesButNeverMutatesExistingFieldsBeforeCommit() throws Exception {

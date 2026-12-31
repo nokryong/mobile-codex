@@ -124,7 +124,7 @@ public class EngineDiagnosticTest {
         assertThrows(ExecutionException.class, () -> handle("unknown.operation"));
         assertEquals("io_failure", diagnostics.get(1).getString("errorCode"));
     }
-    @Test public void refusedChatInputDoesNotOverwriteARealChatIoFailure() throws Exception {
+    @Test public void refusedChatInputDoesNotOverwriteARealChatStorageFailure() throws Exception {
         var files = RuntimeEnvironment.getApplication().getFilesDir();
         String id = java.util.UUID.randomUUID().toString();
         File attachment = new File(new File(files, "attachments"), id);
@@ -134,19 +134,46 @@ public class EngineDiagnosticTest {
             Utf8Files.write(new File(attachment, "metadata.json").toPath(), obj("filename", "missing.txt").toString());
             var ioFailure = assertThrows(ExecutionException.class,
                 () -> handle("chat.send", obj("attachments", array(id))));
-            assertTrue(ioFailure.getCause() instanceof FileNotFoundException);
+            assertTrue(ioFailure.getCause() instanceof DiagnosticFailure.StorageFailure);
+            assertTrue(ioFailure.getCause().getCause() instanceof FileNotFoundException);
             assertEquals(1, diagnostics.size());
             JSONObject original = diagnostics.get(0);
             assertEquals("chat", original.getString("operation"));
-            assertEquals("io_failure", original.getString("errorCode"));
+            assertEquals("storage_failure", original.getString("errorCode"));
 
             String missing = new File(attachment, "stale-mention.txt").getAbsolutePath();
+            assertChatInputRefused(obj("attachments", array("invalid-id")), "잘못된 첨부 파일 ID입니다.");
             assertChatInputRefused(obj("text", "   "), "메시지나 첨부 파일을 추가해 주세요.");
             assertChatInputRefused(obj("text", "x".repeat(50001)), "메시지는 최대 50,000자까지 입력할 수 있습니다.");
             assertChatInputRefused(obj("mentions", array(obj("name", "selected file", "path", missing))), "멘션 파일을 읽을 수 없습니다.");
             assertEquals(1, diagnostics.size());
             assertSame(original, diagnostics.get(0));
         } finally { remove(attachment); }
+    }
+    @Test public void staleHistoryRequestsDoNotReplaceAnActionableReport() throws Exception {
+        assertThrows(ExecutionException.class, () -> handle("runtime.start"));
+        assertEquals(1, diagnostics.size());
+        JSONObject original = diagnostics.get(0);
+        JSONObject session = obj("id", "local-history", "messages", array(obj("id", "m1", "role", "assistant", "text", "one"),
+            obj("id", "m2", "role", "assistant", "text", "two")));
+        ((org.json.JSONArray) field("sessions")).put(session);
+        field("active", session); field("threadId", "local-history");
+
+        var malformed = assertThrows(ExecutionException.class, () -> handle("chat.history", obj()));
+        assertTrue(malformed.getCause() instanceof DiagnosticFailure.InputRejected);
+        var stale = assertThrows(ExecutionException.class,
+            () -> handle("chat.history", obj("threadId", "local-history", "beforeId", "missing")));
+        assertTrue(stale.getCause() instanceof DiagnosticFailure.InputRejected);
+        var locate = assertThrows(ExecutionException.class,
+            () -> handle("chat.locate", obj("threadId", "outdated", "messageId", "m1")));
+        assertTrue(locate.getCause() instanceof DiagnosticFailure.InputRejected);
+        var missingChat = assertThrows(ExecutionException.class,
+            () -> handle("chat.bookmark", obj("id", "missing", "enabled", true, "messageId", "m1")));
+        assertTrue(missingChat.getCause() instanceof DiagnosticFailure.InputRejected);
+        var valid = handle("chat.history", obj("threadId", "local-history", "beforeId", "m2"));
+        assertEquals("m1", valid.getJSONArray("messages").getJSONObject(0).getString("id"));
+        assertEquals(1, diagnostics.size());
+        assertSame(original, diagnostics.get(0));
     }
     private void assertChatInputRefused(JSONObject args, String message) {
         var failure = assertThrows(ExecutionException.class, () -> handle("chat.send", args));
