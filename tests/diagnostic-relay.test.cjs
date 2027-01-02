@@ -227,3 +227,34 @@ test('production configuration accepts a complete Vercel REST pair without readi
     assert.equal(calls.length,3);
   }finally{global.fetch=original;}
 });
+
+test('schema 4 keeps coarse non-login stages, rejects cross-operation or arbitrary fields, and preserves earlier schemas', async () => {
+  const {reportPayload,signature,publicBody}=await import(base+'schema.mjs');
+  const parse = value=>reportPayload(JSON.stringify({...value,challengeId:'a'.repeat(48),proof:0})).report;
+  const v4=sample({schema:4,appVersion:'0.6.9',errorCode:'io_failure',operation:'chat',stage:'chat_turn',elapsedMs:null,processAlive:null,stdoutBytes:null,stdoutLines:null,invalidJson:null,unmatchedIds:null,stderrBytes:null});
+  for(const stage of ['chat_turn','chat_queue','chat_history','chat_metadata']) {
+    const result=parse({...v4,stage}); assert.equal(result.stage,stage);assert.equal(Object.keys(result).length,27);
+  }
+  for(const stage of ['account_read','limits_read','conversation_restore']) assert.equal(parse({...v4,operation:'other',stage,errorCode:'rpc_internal'}).stage,stage);
+  for(const stage of ['files_action','models_action','storage_action','terminal_action','settings_action','workspace_action','runtime_action']) assert.equal(parse({...v4,operation:'other',stage}).stage,stage);
+  assert.notEqual(signature(v4), signature({...v4,stage:'chat_queue'}));
+  for(const change of [{stage:'private-token'}, {stage:'chat_history',operation:'other'}, {stage:'files_action',operation:'chat'},
+    {operation:'login'}, {schema:2}, {failureKind:'unknown'}, {_scope:'private-id'}]) assert.throws(()=>parse({...v4,...change}));
+  assert.equal(parse({...v4,schema:2,stage:'unknown'}).stage,'unknown');
+  assert.equal(parse({...v4,schema:3,operation:'login',stage:'login_rpc',failureKind:'unknown'}).stage,'login_rpc');
+  const body=publicBody(parse(v4),'marker'); assert.equal(JSON.parse(body.match(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/)[1]).stage,'chat_turn');
+});
+
+test('schema 4 action and startup observations remain distinct through explicit relay submissions',async()=>{
+  const fx=await fixture(), reports=[
+    {...missingMeasurements,schema:4,appVersion:'0.6.9',operation:'chat',stage:'chat_turn',errorCode:'storage_failure'},
+    {...missingMeasurements,schema:4,appVersion:'0.6.9',operation:'chat',stage:'chat_queue',errorCode:'io_failure'},
+    {...missingMeasurements,schema:4,appVersion:'0.6.9',operation:'other',stage:'account_read',errorCode:'rpc_internal'}
+  ];
+  for(const [i,value] of reports.entries()){
+    const report={...value,reportId:crypto.randomUUID()};
+    assert.equal((await fx.send(report,'192.0.'+i+'.1')).status,200);
+    assert.deepEqual(fx.issues[i].report,report);
+  }
+  assert.equal(fx.issues.length,3);
+});

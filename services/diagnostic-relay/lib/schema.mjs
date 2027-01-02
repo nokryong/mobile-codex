@@ -45,7 +45,7 @@ const transport = {
 // Preserve v1's validation and acceptance for already released APKs.
 const nullableMeasurements = ['elapsedMs', 'processAlive', 'stdoutBytes', 'stdoutLines', 'invalidJson', 'unmatchedIds', 'stderrBytes'];
 function reportFields(schema) {
-  if (schema !== 2 && schema !== 3) return fields;
+  if (schema !== 2 && schema !== 3 && schema !== 4) return fields;
   const v2 = {...fields,
     appVersion: value => typeof value === 'string' && /^(?:unknown|(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2}))$/.test(value),
     errorCode: value => fields.errorCode(value) || oneOf(['request_timeout', 'permission_denied', 'invalid_response', 'storage_failure', 'io_failure', 'login_failed',
@@ -53,6 +53,10 @@ function reportFields(schema) {
       'upstream_connection', 'upstream_auth', 'upstream_bad_request', 'upstream_internal', 'sandbox_failure'])(value),
     ...Object.fromEntries(nullableMeasurements.map(key => [key, value => value === null || fields[key](value)]))};
   if (schema === 2) return v2;
+  if (schema === 4) return {...v2, schema: value => value === 4,
+    operation: oneOf(['start','chat','other']),
+    stage: oneOf(['runtime_prepare','runtime_check','config_prepare','environment_prepare','service_start','account_read','limits_read','conversation_restore',
+      'chat_turn','chat_queue','chat_history','chat_metadata','models_action','files_action','storage_action','terminal_action','settings_action','workspace_action','runtime_action'])};
   return {...v2, schema: value => value === 3, operation: oneOf(['login']),
     stage: oneOf(['unknown', 'login_prepare', 'login_profile_check', 'login_profile_snapshot', 'login_home_prepare',
       'login_runtime_start', 'login_rpc', 'login_code_response', 'login_wait', 'login_result', 'login_mark_complete', 'login_account_read',
@@ -90,6 +94,12 @@ export function reportPayload(text) {
   const parsed = parseFlat(text);
   const definition = reportFields(parsed.schema);
   const incoming = validate(parsed, {...definition, ...transport});
+  if (incoming.schema === 4) {
+    const chatStages = ['chat_turn','chat_queue','chat_history','chat_metadata'];
+    const otherStages = ['models_action','files_action','storage_action','terminal_action','settings_action','workspace_action','runtime_action'];
+    if (chatStages.includes(incoming.stage) && incoming.operation !== 'chat' ||
+        otherStages.includes(incoming.stage) && incoming.operation !== 'other') throw new Rejected(400, 'invalid_schema');
+  }
   const report = Object.fromEntries(Object.keys(definition).map(key => [key, incoming[key]]));
   return {report, challengeId: incoming.challengeId, proof: incoming.proof};
 }

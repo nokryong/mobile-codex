@@ -6,7 +6,7 @@ Run Codex on Android, invite Claude or Gemini to the conversation, and review ch
 
 **0.6.8** · ARM64 · Android 10+ · [nokryong](https://github.com/nokryong)
 
-[Download the APK](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.8 release notes](docs/releases/0.6.8.md#english) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
+[Download the APK](https://github.com/nokryong/mobile-codex/releases/latest) · [0.6.9 release notes](docs/releases/0.6.9.md#english) · [Builds](https://github.com/nokryong/mobile-codex/actions/workflows/android.yml) · [Report an issue](https://github.com/nokryong/mobile-codex/issues)
 
 > Mobile Codex is an independent client. OpenAI does not publish this app. Codex requests require internet access and a compatible account. File and command tools run on your device.
 

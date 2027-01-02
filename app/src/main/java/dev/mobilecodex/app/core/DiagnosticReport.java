@@ -27,6 +27,17 @@ public final class DiagnosticReport {
             default -> choice(stage, "unknown", "before_spawn", "spawned", "initialize_sent", "initialized", "ready", "running");
         };
     }
+    // Schema 4 adds a finite stage vocabulary only for non-login observations.
+    // Unknown stage and all previously valid schema-2/3 records remain unchanged.
+    private static String detailedNonLoginStage(String stage, String operation) {
+        if (!Set.of("start", "chat", "other").contains(operation)) return "";
+        String startup = choice(stage, "", "runtime_prepare", "runtime_check", "config_prepare", "environment_prepare", "service_start",
+            "account_read", "limits_read", "conversation_restore");
+        if (!startup.isEmpty()) return startup;
+        if ("chat".equals(operation)) return choice(stage, "", "chat_turn", "chat_queue", "chat_history", "chat_metadata");
+        if ("other".equals(operation)) return choice(stage, "", "models_action", "files_action", "storage_action", "terminal_action", "settings_action", "workspace_action", "runtime_action");
+        return "";
+    }
     private static Object count(JSONObject source, String key, long max, boolean rounded) {
         Object raw = source.opt(key);
         if (!(raw instanceof Number)) return JSONObject.NULL;
@@ -36,14 +47,15 @@ public final class DiagnosticReport {
     private static long time(JSONObject source, String key) { return Math.max(-1, Math.min(600000, source.optLong(key, -1))) / 100 * 100; }
     public static JSONObject build(JSONObject source, String version, int api, String abi, String manufacturer, String deviceClass, String ramClass, String pageSize) {
         boolean login = "login".equals(source.optString("operation")) && source.has("failureKind");
-        JSONObject value = obj("schema", login ? 3 : 2, "reportId", UUID.randomUUID().toString(),
+        String detailedStage = detailedNonLoginStage(source.optString("stage"), source.optString("operation"));
+        JSONObject value = obj("schema", login ? 3 : !detailedStage.isEmpty() ? 4 : 2, "reportId", UUID.randomUUID().toString(),
             "appVersion", version != null && version.matches("(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})") ? version : "unknown", "runtime", "codex_01621",
             "errorCode", choice(source.optString("errorCode"), "operation_failed", "initialize_timeout", "start_failure", "transport_closed",
                 "request_timeout", "permission_denied", "invalid_response", "storage_failure", "io_failure", "login_failed",
                 "rpc_invalid_request", "rpc_method_missing", "rpc_internal", "rpc_rejected", "turn_failed", "context_limit", "usage_limit",
                 "upstream_connection", "upstream_auth", "upstream_bad_request", "upstream_internal", "sandbox_failure"),
             "operation", choice(source.optString("operation"), "other", "login", "start", "chat"),
-            "stage", publicStage(source.optString("stage"), login),
+            "stage", !detailedStage.isEmpty() ? detailedStage : publicStage(source.optString("stage"), login),
             "homeKind", choice(source.optString("homeKind"), "unknown", "active", "pending"),
             "elapsedMs", count(source, "elapsedMs", 600000, true),
             "processAlive", source.opt("processAlive") instanceof Boolean ? source.opt("processAlive") : JSONObject.NULL,

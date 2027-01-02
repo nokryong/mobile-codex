@@ -69,6 +69,14 @@ Set the APK endpoint only to the verified production `https://*.vercel.app` alia
    For a completion, elapsed time is measured from the matching device-code
    attempt. An unmatched completion has null elapsed time. The protocol login ID
    stays in memory and is excluded from the preview and submission.
+   Schema 4 uses the same 27 scalar fields as schema 2 and preserves only fixed
+   non-login startup stages and coarse local action families (chat turn, queue,
+   history, metadata; models, files, storage, terminal, settings, workspace and
+   runtime). Action-family stages describe the attempted operation, not the
+   precise failed RPC or device cause. A measured startup stage takes precedence.
+   Arbitrary stages and cross-operation mismatches are rejected. Schemas 1–3
+   retain their previous validation and grouping; no identifying field is added.
+   Deploy and verify schema 4 before the APK that emits it.
    Schema 3 groups by stage and failure kind. Deploy the updated relay first,
    then release the APK. Older relays reject schema 3 or its newly added\n   failure kinds; previously supported payloads remain accepted. The public 0.4.0
    reports show that schema 2 was accepted at submission time. The health

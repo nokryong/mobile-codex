@@ -37,7 +37,29 @@ final class ErrorReports {
     static JSONObject withOperation(JSONObject value, String action) {
         JSONObject result = parse(value.toString());
         String operation = Set.of("auth.login", "auth.add", "auth.relogin").contains(action) || action.startsWith("auth.") ? "login" : action.equals("runtime.start") ? "start" : action.startsWith("chat.") ? "chat" : "other";
-        try { result.put("operation", operation); } catch (Exception impossible) { throw new IllegalStateException(impossible); }
+        try {
+            result.put("operation", operation);
+            if (!"login".equals(operation) && "unknown".equals(result.optString("stage", "unknown"))) {
+                // These fixed labels identify the local action family, not a failed RPC or underlying cause.
+                String family = switch (action) {
+                    case "chat.send", "chat.steer", "chat.stop", "chat.pro.prepare", "chat.pro.complete", "chat.pro.fail", "chat.pro.consult.complete" -> "chat_turn";
+                    case "chat.queue.add", "chat.queue.remove", "chat.queue.pause", "chat.queue.edit", "chat.queue.move", "chat.queue.run" -> "chat_queue";
+                    case "chat.history", "chat.locate", "chat.search", "chat.activity" -> "chat_history";
+                    case "chat.new", "chat.resume", "chat.rename", "chat.fork", "chat.delete", "chat.agents.set", "chat.pin", "chat.archive", "chat.bookmark", "chat.followUp", "chat.icons.set" -> "chat_metadata";
+                    case "models.refresh" -> "models_action";
+                    case "files.list", "files.search", "files.searchText", "files.cancelSearch", "files.read", "files.resolveLink", "files.mention", "images.read", "files.mutate" -> "files_action";
+                    case "sessions.save", "sessions.storage", "sessions.recover" -> "storage_action";
+                    case "terminal.run" -> "terminal_action";
+                    case "config.read", "config.save", "instructions.read", "instructions.save", "instructions.provider.read", "instructions.provider.save",
+                         "permissions.set", "approvals.set", "settings.provider.save", "settings.local.add", "settings.local.remove", "settings.widgets.set", "settings.delegation.save" -> "settings_action";
+                    case "projects.select", "projects.remove", "projects.rename", "projects.export", "projects.import.preview", "projects.import.apply", "projects.create", "projects.storageRoot", "projects.worktree.create", "projects.merge", "projects.prefer",
+                         "changes.list", "changes.worktree.list", "changes.worktree.preview", "changes.history", "changes.preview", "changes.backupPreview", "changes.hunks", "changes.hunk.apply", "changes.restore", "recovery.list", "recovery.preview", "recovery.restore" -> "workspace_action";
+                    case "devtools.check", "linux.status", "linux.install", "linux.enable", "linux.voice", "linux.remove", "runtime.stop" -> "runtime_action";
+                    default -> "unknown";
+                };
+                result.put("stage", family);
+            }
+        } catch (Exception impossible) { throw new IllegalStateException(impossible); }
         return result;
     }
     synchronized void capture(JSONObject diagnostic) {

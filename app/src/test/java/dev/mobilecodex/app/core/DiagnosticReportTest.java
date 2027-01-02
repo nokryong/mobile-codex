@@ -20,6 +20,21 @@ public class DiagnosticReportTest {
             assertEquals("unknown", report(obj("stage", stage)).optString("stage"));
         assertEquals("unknown", report(obj("stage", "secret /private/path")).optString("stage"));
     }
+    @Test public void schemaFourPreservesKnownNonLoginStagesAndRejectsArbitraryValues() {
+        for (String stage : new String[]{"runtime_prepare", "runtime_check", "config_prepare", "environment_prepare", "service_start", "account_read", "limits_read", "conversation_restore"}) {
+            JSONObject value = report(obj("operation", "other", "stage", stage, "message", "private-token"));
+            assertEquals(4, value.optInt("schema")); assertEquals(stage, value.optString("stage")); assertEquals(27, value.length());
+            assertFalse(value.toString().contains("private-token"));
+        }
+        for (String stage : new String[]{"chat_turn", "chat_queue", "chat_history", "chat_metadata"}) {
+            JSONObject value = report(obj("operation", "chat", "stage", stage, "_scope","private-id"));
+            assertEquals(4, value.optInt("schema")); assertEquals(stage, value.optString("stage")); assertFalse(value.toString().contains("private-id"));
+            assertEquals("unknown", report(obj("operation", "other", "stage", stage)).optString("stage"));
+        }
+        assertEquals(2, report(obj("operation","chat","stage","private-token")).optInt("schema"));
+        assertEquals("unknown", report(obj("operation","chat","stage","files_action")).optString("stage"));
+        assertEquals(3, report(obj("operation","login","stage","account_read","failureKind","unknown")).optInt("schema"));
+    }
     @Test public void copiesOnlyFixedFieldsAndCoarseDeviceBuckets() {
         JSONObject source = obj("errorCode", "initialize_timeout", "stage", "initialize_sent", "operation", "login", "stdoutBytes", 12,
             "token", "secret", "message", "private chat", "path", "/private/account", "stderrCategory", "private log", "spawnMs", -1);
