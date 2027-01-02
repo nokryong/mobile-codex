@@ -33,6 +33,29 @@ public class ErrorReportsTest {
     }
     private ErrorReports make(Transport transport) { return new ErrorReports(RuntimeEnvironment.getApplication(), worker, transport); }
     private JSONObject send(ErrorReports service, String id, boolean consent) throws Exception { CompletableFuture<JSONObject> result=new CompletableFuture<>(); service.send(id,consent,result::complete); return result.get(20,TimeUnit.SECONDS); }
+    @Test public void coarseNonLoginStagesPassThroughFrozenPreviewAndExplicitSend() throws Exception {
+        Transport transport=new Transport(); ErrorReports service=make(transport);
+        for (String[] pair : new String[][]{
+                {"chat.send", "chat_turn"}, {"chat.queue.run", "chat_queue"}, {"chat.history", "chat_history"},
+                {"chat.rename", "chat_metadata"}, {"files.read", "files_action"}, {"models.refresh", "models_action"}}) {
+            JSONObject diagnostic = ErrorReports.withOperation(obj("errorCode", "io_failure", "stage", "unknown", "message", "private-token"), pair[0]);
+            service.capture(diagnostic);
+            JSONObject preview=service.preview(), payload=preview.getJSONObject("payload");
+            assertEquals(4,payload.getInt("schema"));
+            assertEquals(pair[1],payload.getString("stage"));
+            assertFalse(payload.toString().contains("private-token"));
+            assertFalse(payload.toString().contains(pair[0]));
+            assertEquals(27,payload.length());
+            assertEquals("failed",send(service,preview.getString("reportId"),false).getString("status"));
+            assertEquals("sent",send(service,preview.getString("reportId"),true).getString("status"));
+            JSONObject sent=transport.reports.get(transport.reports.size()-1);
+            assertEquals(pair[1],sent.getString("stage"));
+            assertEquals(29,sent.length());
+        }
+        // A real startup measurement wins over any action fallback.
+        assertEquals("account_read", ErrorReports.withOperation(obj("stage","account_read"),"models.refresh").getString("stage"));
+        assertEquals("unknown", ErrorReports.withOperation(obj("stage","unknown"),"private-token").getString("stage"));
+    }
     @Test public void noUploadUntilPreviewAndExplicitConsent() throws Exception {
         Transport transport=new Transport(); ErrorReports service=make(transport);
         assertEquals("unavailable",service.preview().optString("status")); service.capture(ErrorReports.genericDiagnostic());

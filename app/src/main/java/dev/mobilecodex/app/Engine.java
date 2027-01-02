@@ -38,12 +38,12 @@ public final class Engine {
         error(action, data, null);
     }
     private void error(String action, JSONObject data, Throwable failure) {
-        JSONObject diagnostic = DiagnosticFailure.snapshot(failure, diagnosticOperation);
+        JSONObject diagnostic = DiagnosticFailure.actionSnapshot(failure, diagnosticOperation);
         if (failure == null) {
             String code = action.equals("auth.login") ? "login_failed" : action.equals("sessions.save") ? "storage_failure" : "operation_failed";
             diagnostic = obj("errorCode", code, "stage", "unknown", "homeKind", "unknown");
         }
-        publishDiagnostic(diagnostic, action, data.has("threadId") ? data.optString("threadId") : threadId);
+        if (diagnostic != null) publishDiagnostic(diagnostic, action, data.has("threadId") ? data.optString("threadId") : threadId);
         event("error", data);
     }
     /** State events are frequent and cross the WebView bridge, so only expose a bounded tail. */
@@ -1393,7 +1393,7 @@ public final class Engine {
                     case "chat.queue.run" -> {
                         requireQueueScope(args);
                         JSONArray queue = queuedChats(active);
-                        if (queue.length() == 0) throw new IOException(t("대기 메시지를 찾을 수 없습니다."));
+                        if (queue.length() == 0) throw new DiagnosticFailure.InputRejected(t("대기 메시지를 찾을 수 없습니다."));
                         checkQueuedChat(queue.getJSONObject(0));
                         armedChatQueues.add(threadId);
                         try {
@@ -2267,7 +2267,7 @@ public final class Engine {
     private void requireQueueScope(JSONObject args) throws IOException {
         if (active == null || !args.has("expectedThreadId") || !args.has("workspaceKey")
             || !threadId.equals(args.optString("expectedThreadId")) || !documents.key().equals(active.optString("workspaceKey")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
         requireChatScope(args);
     }
     private void saveQueue(JSONObject owner, JSONArray next) throws Exception {
@@ -2279,14 +2279,14 @@ public final class Engine {
     private void queueChat(JSONObject args) throws Exception {
         requireQueueScope(args);
         String text=args.optString("text").trim(), model=args.optString("model").trim();
-        if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new IOException(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
-        if (args.optBoolean("consultPro")) throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
+        if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new DiagnosticFailure.InputRejected(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
+        if (args.optBoolean("consultPro")) throw new DiagnosticFailure.InputRejected(t("대기열은 텍스트 메시지만 지원합니다."));
         for(String key:List.of("attachments","skills","mentions")) {
             JSONArray a=args.optJSONArray(key);
-            if(a!=null&&a.length()>0)throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
+            if(a!=null&&a.length()>0)throw new DiagnosticFailure.InputRejected(t("대기열은 텍스트 메시지만 지원합니다."));
         }
         String id=args.optString("queueId");
-        if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new IOException(t("잘못된 대기열 요청입니다."));
+        if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new DiagnosticFailure.InputRejected(t("잘못된 대기열 요청입니다."));
         // A bounded durable receipt remains even after delivery or removal.
         // A bridge timeout must not create a second queued turn on retry.
         String fingerprint=UUID.nameUUIDFromBytes(obj("text",text,"model",model,"effort",args.optString("effort"),
@@ -2296,20 +2296,20 @@ public final class Engine {
         if(receipts!=null)for(int i=0;i<receipts.length();i++){
             JSONObject receipt=receipts.optJSONObject(i);
             if(receipt!=null&&id.equals(receipt.optString("id"))){
-                if(!fingerprint.equals(receipt.optString("fingerprint")))throw new IOException(t("잘못된 대기열 요청입니다."));
+                if(!fingerprint.equals(receipt.optString("fingerprint")))throw new DiagnosticFailure.InputRejected(t("잘못된 대기열 요청입니다."));
                 return;
             }
         }
-        if (!groupRunning(threadId)) throw new IOException(t("그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요."));
+        if (!groupRunning(threadId)) throw new DiagnosticFailure.InputRejected(t("그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요."));
         JSONArray next=new JSONArray(queuedChats(active).toString());
         for(int i=0;i<next.length();i++) {
             JSONObject old=next.getJSONObject(i);
             if(id.equals(old.optString("id"))) {
-                if(!text.equals(old.optString("text")))throw new IOException(t("잘못된 대기열 요청입니다."));
+                if(!text.equals(old.optString("text")))throw new DiagnosticFailure.InputRejected(t("잘못된 대기열 요청입니다."));
                 return;
             }
         }
-        if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("대기열이 가득 찼습니다."));
+        if(next.length()>=MAX_QUEUED_MESSAGES)throw new DiagnosticFailure.InputRejected(t("대기열이 가득 찼습니다."));
         next.put(obj("id",id,"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
             "chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled),"createdAt",System.currentTimeMillis(),"status","queued",
             "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
@@ -2326,19 +2326,19 @@ public final class Engine {
     }
     private void changeQueuedChat(String action, JSONObject args) throws Exception {
         requireQueueScope(args);
-        if (armedChatQueues.contains(threadId)) throw new IOException(t("대기열을 일시 중지한 뒤 편집해 주세요."));
+        if (armedChatQueues.contains(threadId)) throw new DiagnosticFailure.InputRejected(t("대기열을 일시 중지한 뒤 편집해 주세요."));
         JSONArray next = new JSONArray(queuedChats(active).toString());
         int index = -1;
         for (int i = 0; i < next.length(); i++)
             if (next.getJSONObject(i).optString("id").equals(args.getString("id"))) { index = i; break; }
-        if (index < 0) throw new IOException(t("대기 메시지를 찾을 수 없습니다."));
+        if (index < 0) throw new DiagnosticFailure.InputRejected(t("대기 메시지를 찾을 수 없습니다."));
         JSONObject row = next.getJSONObject(index);
         checkQueuedChat(row);
-        if (!row.optString("text").equals(args.opt("expectedText"))) throw new IOException(t("대기열이 바뀌었습니다. 다시 열어 주세요."));
+        if (!row.optString("text").equals(args.opt("expectedText"))) throw new DiagnosticFailure.InputRejected(t("대기열이 바뀌었습니다. 다시 열어 주세요."));
         if (action.equals("chat.queue.edit")) {
             String text = args.getString("text").trim();
             if (text.isEmpty() || text.length() > 50000)
-                throw new IOException(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
+                throw new DiagnosticFailure.InputRejected(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
             // Keep the original enqueue receipt: a delayed bridge retry must never undo this edit.
             row.put("text", text);
         } else {
@@ -2346,7 +2346,7 @@ public final class Engine {
             int other = index + step;
             if ((step != -1 && step != 1) || other < 0 || other >= next.length()
                     || !next.getJSONObject(other).optString("id").equals(args.opt("neighborId")))
-                throw new IOException(t("대기열이 바뀌었습니다. 다시 열어 주세요."));
+                throw new DiagnosticFailure.InputRejected(t("대기열이 바뀌었습니다. 다시 열어 주세요."));
             JSONObject neighbor = next.getJSONObject(other);
             checkQueuedChat(neighbor);
             next.put(index, neighbor);
@@ -2357,18 +2357,18 @@ public final class Engine {
     }
     private void checkQueuedChat(JSONObject row) throws IOException {
         if (!"queued".equals(row.optString("status")))
-            throw new IOException(t("전송 여부가 불확실한 대기 메시지를 확인해 주세요."));
+            throw new DiagnosticFailure.InputRejected(t("전송 여부가 불확실한 대기 메시지를 확인해 주세요."));
         if (!documents.key().equals(row.optString("workspaceKey")) || !documents.key().equals(active.optString("workspaceKey"))
                 || !accountProfiles.activeKey().equals(row.optString("accountKey"))
                 || !permissionMode.equals(row.optString("permissions")) || !approvalMode.equals(row.optString("approvalMode"))
                 || !agentsView().toString().equals(row.optString("participants")))
-            throw new IOException(t("계정, 권한 또는 참가자가 변경되어 대기열을 중단했습니다."));
+            throw new DiagnosticFailure.InputRejected(t("계정, 권한 또는 참가자가 변경되어 대기열을 중단했습니다."));
     }
     private void removeQueuedChat(JSONObject args) throws Exception {
         requireQueueScope(args);
         JSONArray old=queuedChats(active), next=new JSONArray(); boolean found=false;
         for(int i=0;i<old.length();i++){JSONObject row=old.getJSONObject(i);if(args.optString("id").equals(row.optString("id")))found=true;else next.put(row);}
-        if(!found)throw new IOException(t("대기 메시지를 찾을 수 없습니다."));
+        if(!found)throw new DiagnosticFailure.InputRejected(t("대기 메시지를 찾을 수 없습니다."));
         saveQueue(active,next); if(next.length()==0)armedChatQueues.remove(threadId); publish();
     }
     private void dispatchQueuedChat(String local) throws Exception {
@@ -2489,8 +2489,8 @@ public final class Engine {
     private void steer(JSONObject args) throws Exception {
         requireChatScope(args);
         String text = args.optString("text").trim();
-        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("추가 지시는 1~50,000자로 입력해 주세요."));
-        if (!busy || turnId.isEmpty() || !turnId.equals(args.optString("expectedTurnId"))) throw new IOException(t("진행 중인 작업이 변경되거나 종료되었습니다. 새 메시지로 보내 주세요."));
+        if (text.isEmpty() || text.length() > 50000) throw new DiagnosticFailure.InputRejected(t("추가 지시는 1~50,000자로 입력해 주세요."));
+        if (!busy || turnId.isEmpty() || !turnId.equals(args.optString("expectedTurnId"))) throw new DiagnosticFailure.InputRejected(t("진행 중인 작업이 변경되거나 종료되었습니다. 새 메시지로 보내 주세요."));
         JSONArray input = input(text, args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"));
         GroupRun interruptedGroup = group;
         boolean keepPeers=args.optBoolean("keepPeers");
@@ -3082,7 +3082,7 @@ public final class Engine {
     private void renameSession(String id, String title) throws Exception {
         // Titles are Mobile Codex local aliases: they remain available without starting or signing in to Codex.
         String trimmed = title.trim();
-        if (trimmed.isEmpty()) throw new IOException(t("대화 제목을 입력해 주세요."));
+        if (trimmed.isEmpty()) throw new DiagnosticFailure.InputRejected(t("대화 제목을 입력해 주세요."));
         ChatLibrary.Edit edit = ChatLibrary.stageMetadata(sessions, ChatLibrary.visible(sessions, id));
         edit.chat().put("title", trimmed);
         persistSessions(edit.sessions());

@@ -140,6 +140,8 @@ public class EngineDiagnosticTest {
             JSONObject original = diagnostics.get(0);
             assertEquals("chat", original.getString("operation"));
             assertEquals("storage_failure", original.getString("errorCode"));
+            assertEquals("chat_turn", original.getString("stage"));
+            assertEquals(4, DiagnosticReport.build(original, "0.6.9",35,"arm64","other","phone","unknown","unknown").getInt("schema"));
 
             String missing = new File(attachment, "stale-mention.txt").getAbsolutePath();
             assertChatInputRefused(obj("attachments", array("invalid-id")), "잘못된 첨부 파일 ID입니다.");
@@ -174,6 +176,49 @@ public class EngineDiagnosticTest {
         assertEquals("m1", valid.getJSONArray("messages").getJSONObject(0).getString("id"));
         assertEquals(1, diagnostics.size());
         assertSame(original, diagnostics.get(0));
+    }
+    @Test public void rejectedQueueSteerAndRenameDoNotReplaceMeasuredStorageFailure() throws Exception {
+        assertThrows(ExecutionException.class, () -> handle("runtime.start"));
+        var original = diagnostics.get(0);
+        for (String action : List.of("chat.queue.pause", "chat.queue.run", "chat.queue.add", "chat.queue.remove", "chat.queue.edit", "chat.queue.move")) {
+            var failure = assertThrows(ExecutionException.class, () -> handle(action, obj()));
+            assertTrue(action, failure.getCause() instanceof DiagnosticFailure.InputRejected);
+        }
+        for (JSONObject args : List.of(obj("text", ""), obj("text", "follow-up", "expectedTurnId", "completed"))) {
+            var failure = assertThrows(ExecutionException.class, () -> handle("chat.steer", args));
+            assertTrue(failure.getCause() instanceof DiagnosticFailure.InputRejected);
+        }
+        var rename = assertThrows(ExecutionException.class, () -> handle("chat.rename", obj("id", "private-id", "title", " ")));
+        assertTrue(rename.getCause() instanceof DiagnosticFailure.InputRejected);
+        assertEquals(1, diagnostics.size());
+        assertSame(original, diagnostics.get(0));
+    }
+    @Test public void rpcInternalAtLoginIsStillARealLoginFailureWithNoPrivateContent() throws Exception {
+        engine.setTestTransport((method, params) -> {
+            if (method.equals("account/login/start"))
+                throw new DiagnosticFailure.RpcFailure("private-token /private/path", obj("code", -32603, "message", "private-token"));
+            return obj();
+        });
+        assertThrows(ExecutionException.class, () -> handle("auth.login"));
+        var report = loginPreview(0, "login_rpc", "unknown");
+        assertEquals("rpc_internal", report.getString("errorCode"));
+        assertEquals("login", report.getString("operation"));
+    }
+    @Test public void otherActionRpcInternalRetainsMeasuredStartupStageAndNoPrivateContent() throws Exception {
+        for (String stage : List.of("account_read", "limits_read", "conversation_restore")) {
+            engine.setTestTransport((method, params) -> {
+                StartupDiagnostics stats = new StartupDiagnostics(); stats.initialized(); stats.stage(stage);
+                throw new DiagnosticFailure("private-token", null, field("diagnosticOperation"),
+                    stats.snapshot("rpc_internal", "active", true, -1, "none"));
+            });
+            assertThrows(ExecutionException.class, () -> handle("models.refresh"));
+            JSONObject report = DiagnosticReport.build(diagnostics.get(diagnostics.size()-1),"0.6.9",35,"arm64","other","phone","unknown","unknown");
+            assertEquals(4, report.getInt("schema"));
+            assertEquals("rpc_internal", report.getString("errorCode"));
+            assertEquals("other", report.getString("operation"));
+            assertEquals(stage, report.getString("stage"));
+            assertFalse(report.toString().contains("private"));
+        }
     }
     private void assertChatInputRefused(JSONObject args, String message) {
         var failure = assertThrows(ExecutionException.class, () -> handle("chat.send", args));
